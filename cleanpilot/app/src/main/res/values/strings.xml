@@ -1,0 +1,119 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">CleanPilot</string>
+
+    <string name="apply">Apply</string>
+    <string name="back">Back</string>
+    <string name="cancel">Cancel</string>
+    <string name="delete">Delete</string>
+    <string name="delete_forever">Delete forever</string>
+    <string name="done">Done</string>
+    <string name="keep">Keep</string>
+    <string name="move_to_trash">Move to Trash</string>
+    <string name="refresh">Refresh</string>
+    <string name="restore">Restore</string>
+    <string name="skip">Skip</string>
+    <string name="trash">Trash</string>
+    <string name="undo">Undo</string>
+
+    <string name="tab_home">Home</string>
+    <string name="tab_clean">Clean</string>
+    <string name="tab_claude">Claude</string>
+    <string name="tab_organize">Organize</string>
+    <string name="tab_trash">Trash</string>
+
+    <string name="permission_title">Allow access to your files</string>
+    <string name="permission_body">CleanPilot needs \"All files access\" to scan Downloads, DCIM, Pictures, Documents and WhatsApp media, and to move files into folders or the Trash.</string>
+    <string name="permission_steps_title">How to turn it on</string>
+    <string name="permission_step_1">1. Tap the button below.</string>
+    <string name="permission_step_2">2. Find CleanPilot and switch on \"Allow access to manage all files\".</string>
+    <string name="permission_step_3">3. Press back to return here.</string>
+    <string name="permission_open_settings">Open settings</string>
+    <string name="permission_privacy">File contents never leave your phone. Only names, sizes, dates, types and hashes can be uploaded, and you can turn that off on the Home screen.</string>
+
+    <string name="home_indexed">%1$d files indexed</string>
+    <string name="home_total_size">Total size: %1$s</string>
+    <string name="home_last_scan">Last scan: %1$s</string>
+    <string name="home_scanning">Scanning %1$s… %2$d files, %3$s</string>
+    <string name="home_hashed">%1$d files fingerprinted</string>
+    <string name="home_scan">Scan my storage</string>
+    <string name="home_rescan">Scan again</string>
+    <string name="home_stop_scan">Stop scan</string>
+    <string name="home_cloud_title">Share file list with Claude</string>
+    <string name="home_cloud_body">Uploads metadata only (path, name, size, date, type, hash) to your Supabase project. No file contents.</string>
+    <string name="home_cloud_pending">%1$d files waiting to upload</string>
+    <string name="home_cloud_uploading">Uploaded %1$d files…</string>
+    <string name="home_cloud_last">Last upload: %1$s</string>
+    <string name="home_cloud_sync_now">Upload now</string>
+    <string name="home_by_type">By type</string>
+
+    <string name="cleanup_title">Cleanup</string>
+    <string name="cleanup_body">Offline checks found these. Review them card by card: swipe left to send to Trash, right to keep.</string>
+    <string name="cleanup_nothing">Nothing to clean right now. Run a scan from Home first.</string>
+    <string name="cleanup_group_stats">%1$d files • %2$s</string>
+    <string name="cleanup_review">Review</string>
+    <string name="cleanup_trash_all">Trash all</string>
+    <string name="cleanup_confirm_title">Move all to Trash?</string>
+    <string name="cleanup_confirm_body">%1$d files (%2$s) will go to the CleanPilot Trash. You can restore them for 30 days.</string>
+    <string name="cleanup_empty_folders">Empty folders</string>
+    <string name="cleanup_empty_folders_body">Folders with nothing inside. Removing them cannot be undone, so you will be asked first.</string>
+    <string name="cleanup_find">Find empty folders</string>
+    <string name="cleanup_no_empty_folders">No empty folders found.</string>
+    <string name="cleanup_empty_confirm">Permanently remove %1$d empty folders?</string>
+    <string name="cleanup_left">%1$d left</string>
+    <string name="cleanup_all_reviewed">All reviewed.</string>
+
+    <string name="kind_duplicate">Duplicates</string>
+    <string name="kind_huge">Huge files</string>
+    <string name="kind_screenshot">Old screenshots</string>
+    <string name="kind_apk">Leftover APKs</string>
+    <string name="kind_empty">Empty files</string>
+    <string name="kind_temp">Temporary files</string>
+
+    <string name="claude_title">Claude suggestions</string>
+    <string name="claude_live">Live: new suggestions appear instantly</string>
+    <string name="claude_offline">Not connected</string>
+    <string name="claude_empty">No suggestions yet. Upload your file list from Home, then ask Claude in chat to review it.</string>
+    <string name="claude_action_trash">Claude suggests: Trash</string>
+    <string name="claude_action_move">Claude suggests: move to %1$s</string>
+    <string name="claude_action_rename">Claude suggests: rename to %1$s</string>
+    <string name="claude_action_keep">Claude suggests: keep</string>
+    <string name="claude_missing_file">File %1$s is not in the local index. Scan again, then refresh.</string>
+
+    <string name="organize_title">Organize</string>
+    <string name="organize_body">Sort files into Organized/Images, Videos, Audio, Documents, APKs, Archives and Others. Every move is logged and can be undone.</string>
+    <string name="organize_sources">Folders to organize</string>
+    <string name="organize_sources_hint">DCIM and WhatsApp are off by default because moving them changes your gallery and chat albums.</string>
+    <string name="organize_dry_run">Dry run</string>
+    <string name="organize_dry_run_body">Show the full plan first and only move files after you approve.</string>
+    <string name="organize_build_plan">Build plan</string>
+    <string name="organize_undo_last">Undo last run</string>
+    <string name="organize_plan_title">Plan: %1$d moves</string>
+    <string name="organize_plan_empty">Everything in these folders is already organized.</string>
+    <string name="organize_more">…and %1$d more</string>
+    <string name="organize_apply">Apply plan</string>
+    <string name="organize_confirm_title">Move these files?</string>
+    <string name="organize_confirm_body">%1$d files (%2$s) will be moved into the Organized folder. You can undo this from History.</string>
+    <string name="organize_applying">Moving files…</string>
+    <string name="organize_applied">Finished</string>
+    <string name="organize_counts">%1$d moved, %2$d failed, %3$d total</string>
+    <string name="organize_folder_created">Created %1$s</string>
+
+    <string name="history_title">History</string>
+    <string name="history_empty">No changes yet.</string>
+    <string name="history_run_stats">%1$s • %2$d changes • %3$d undone</string>
+    <string name="history_undo_run">Undo all</string>
+    <string name="history_undo_result">Undone: %1$d, failed: %2$d</string>
+
+    <string name="trash_title">Trash</string>
+    <string name="trash_summary">%1$d items • %2$s</string>
+    <string name="trash_auto_purge">Auto-delete after 30 days</string>
+    <string name="trash_auto_purge_body">Items older than 30 days are deleted for good once a day. Turn this off to keep them until you empty the Trash yourself.</string>
+    <string name="trash_empty">Empty Trash</string>
+    <string name="trash_empty_confirm">Permanently delete %1$d items (%2$s)? This cannot be undone.</string>
+    <string name="trash_delete_one_confirm">Permanently delete %1$s? This cannot be undone.</string>
+    <string name="trash_nothing">Trash is empty.</string>
+    <string name="trash_days_left">%1$d days left</string>
+    <string name="trash_restored_to">Restored to %1$s</string>
+    <string name="trash_restore_missing">That file is no longer in the Trash folder.</string>
+</resources>
