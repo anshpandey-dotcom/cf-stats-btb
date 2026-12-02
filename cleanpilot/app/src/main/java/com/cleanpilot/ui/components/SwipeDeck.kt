@@ -3,6 +3,7 @@ package com.cleanpilot.ui.components
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.gestures.detectDragGestures
+import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -39,8 +40,9 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import com.cleanpilot.ui.theme.KeepGreen
 import com.cleanpilot.ui.theme.TrashRed
-import kotlinx.coroutines.launch
 import kotlin.math.abs
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
 
 data class SwipeAction(val label: String, val color: Color, val icon: ImageVector)
 
@@ -53,11 +55,14 @@ object SwipeDefaults {
 fun <T> SwipeDeck(
     items: List<T>,
     itemKey: (T) -> Any,
-    left: SwipeAction,
-    right: SwipeAction,
+    left: (T) -> SwipeAction?,
+    right: (T) -> SwipeAction,
     onLeft: (T) -> Unit,
     onRight: (T) -> Unit,
     modifier: Modifier = Modifier,
+    onTap: (T) -> Unit = {},
+    allowLeft: (T) -> Boolean = { true },
+    onLeftBlocked: (T) -> Unit = {},
     content: @Composable (T) -> Unit
 ) {
     val top = items.firstOrNull() ?: return
@@ -78,10 +83,19 @@ fun <T> SwipeDeck(
             }
             key(itemKey(top)) {
                 val offset = remember { Animatable(0f) }
+                val leftAction = left(top)
+                val rightAction = right(top)
                 fun fling(toLeft: Boolean) {
+                    if (toLeft && (leftAction == null || !allowLeft(top))) {
+                        scope.launch { offset.animateTo(0f) }
+                        if (leftAction != null) onLeftBlocked(top)
+                        return
+                    }
                     scope.launch {
                         offset.animateTo(if (toLeft) -widthPx * 1.5f else widthPx * 1.5f, tween(220))
                         if (toLeft) onLeft(top) else onRight(top)
+                        delay(600)
+                        offset.snapTo(0f)
                     }
                 }
                 Box(
@@ -92,6 +106,7 @@ fun <T> SwipeDeck(
                             translationX = offset.value
                             rotationZ = offset.value / widthPx * 12f
                         }
+                        .pointerInput(Unit) { detectTapGestures(onTap = { onTap(top) }) }
                         .pointerInput(Unit) {
                             detectDragGestures(
                                 onDragEnd = {
@@ -104,7 +119,8 @@ fun <T> SwipeDeck(
                                 onDragCancel = { scope.launch { offset.animateTo(0f) } },
                                 onDrag = { change, drag ->
                                     change.consume()
-                                    scope.launch { offset.snapTo(offset.value + drag.x) }
+                                    val next = offset.value + drag.x
+                                    scope.launch { offset.snapTo(if (leftAction == null) next.coerceAtLeast(0f) else next) }
                                 }
                             )
                         }
@@ -112,8 +128,8 @@ fun <T> SwipeDeck(
                     ElevatedCard(modifier = Modifier.fillMaxSize()) { content(top) }
                     val progress = (offset.value / threshold).coerceIn(-1f, 1f)
                     if (abs(progress) > 0.05f) {
-                        val action = if (progress < 0) left else right
-                        Text(
+                        val action = if (progress < 0) leftAction else rightAction
+                        if (action != null) Text(
                             text = action.label.uppercase(),
                             color = action.color,
                             style = MaterialTheme.typography.headlineSmall,
@@ -129,8 +145,8 @@ fun <T> SwipeDeck(
                     modifier = Modifier.align(Alignment.BottomCenter).fillMaxWidth().padding(16.dp),
                     horizontalArrangement = Arrangement.spacedBy(12.dp)
                 ) {
-                    DeckButton(left, Modifier.weight(1f)) { fling(true) }
-                    DeckButton(right, Modifier.weight(1f)) { fling(false) }
+                    if (leftAction != null) DeckButton(leftAction, Modifier.weight(1f)) { fling(true) }
+                    DeckButton(rightAction, Modifier.weight(1f)) { fling(false) }
                 }
             }
         }

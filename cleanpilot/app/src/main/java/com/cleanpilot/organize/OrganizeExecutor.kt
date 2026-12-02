@@ -3,6 +3,7 @@ package com.cleanpilot.organize
 import android.content.Context
 import com.cleanpilot.core.FileOps
 import com.cleanpilot.data.FileIndex
+import java.io.File
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -13,7 +14,6 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
-import java.io.File
 
 data class ApplyState(
     val running: Boolean = false,

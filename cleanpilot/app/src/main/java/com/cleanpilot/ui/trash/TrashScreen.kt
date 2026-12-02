@@ -15,6 +15,7 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.DeleteForever
+import androidx.compose.material.icons.filled.Lock
 import androidx.compose.material.icons.filled.RestoreFromTrash
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Card
@@ -46,9 +47,9 @@ import com.cleanpilot.core.Format
 import com.cleanpilot.data.db.TrashEntity
 import com.cleanpilot.trash.TrashManager
 import com.cleanpilot.ui.components.FileThumb
-import kotlinx.coroutines.launch
 import java.io.File
 import java.util.concurrent.TimeUnit
+import kotlinx.coroutines.launch
 
 private sealed interface TrashConfirm {
     data object EmptyAll : TrashConfirm
@@ -102,6 +103,7 @@ fun TrashScreen(container: AppContainer) {
         items(items, key = { it.id }) { item ->
             TrashRow(
                 item = item,
+                protected = container.trash.isProtected(item),
                 onRestore = {
                     scope.launch {
                         val restored = runCatching { container.trash.restore(item.id) }
@@ -147,7 +149,7 @@ fun TrashScreen(container: AppContainer) {
 }
 
 @Composable
-private fun TrashRow(item: TrashEntity, onRestore: () -> Unit, onDelete: () -> Unit, modifier: Modifier) {
+private fun TrashRow(item: TrashEntity, protected: Boolean, onRestore: () -> Unit, onDelete: () -> Unit, modifier: Modifier) {
     val extension = File(item.name).extension
     val category = FileCategory.from(extension, FileCategory.mimeTypeOf(extension))
     val ageDays = TimeUnit.MILLISECONDS.toDays(System.currentTimeMillis() - item.trashedAt)
@@ -167,8 +169,12 @@ private fun TrashRow(item: TrashEntity, onRestore: () -> Unit, onDelete: () -> U
             IconButton(onClick = onRestore) {
                 Icon(Icons.Filled.RestoreFromTrash, contentDescription = stringResource(R.string.restore))
             }
-            IconButton(onClick = onDelete) {
-                Icon(Icons.Filled.DeleteForever, contentDescription = stringResource(R.string.delete_forever))
+            if (protected) {
+                Icon(Icons.Filled.Lock, contentDescription = stringResource(R.string.protected_badge), modifier = Modifier.padding(12.dp))
+            } else {
+                IconButton(onClick = onDelete) {
+                    Icon(Icons.Filled.DeleteForever, contentDescription = stringResource(R.string.delete_forever))
+                }
             }
         }
     }

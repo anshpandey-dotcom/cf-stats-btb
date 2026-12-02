@@ -1,8 +1,11 @@
 package com.cleanpilot.data.remote
 
+import com.cleanpilot.core.StoragePaths
 import com.cleanpilot.data.db.AppDatabase
 import com.cleanpilot.data.db.FileEntity
 import io.github.jan.supabase.postgrest.from
+import io.github.jan.supabase.postgrest.query.Columns
+import java.time.Instant
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -11,7 +14,6 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
-import java.time.Instant
 
 data class SyncState(
     val running: Boolean = false,
@@ -38,6 +40,7 @@ class MetadataSync(
                 supabase.ensureSignedIn()
                 pushDeletes()
                 pushFiles()
+                pushSuggestions()
             }
             _state.update {
                 it.copy(
@@ -93,6 +96,63 @@ class MetadataSync(
         }
     }
 
+    private suspend fun pushSuggestions() {
+        val table = supabase.client.from(SUGGESTIONS)
+        val dao = db.appSuggestions()
+        val root = StoragePaths.root.absolutePath
+        for (round in 0 until MAX_SUGGESTION_ROUNDS) {
+            val dirty = dao.dirty(BATCH)
+            if (dirty.isEmpty()) break
+            val now = Instant.now().toString()
+            val (pending, resolved) = dirty.partition { it.status == "pending" }
+            val rows = pending.mapNotNull { item ->
+                val fileId = db.files().byPath(item.path)?.remoteId ?: return@mapNotNull null
+                AppSuggestionRow(
+                    fileId = fileId,
+                    action = item.action,
+                    targetFolder = item.targetDir?.removePrefix(root)?.trimStart('/'),
+                    reason = item.reason,
+                    status = "pending",
+                    source = "app",
+                    kind = item.kind,
+                    groupKey = item.groupKey,
+                    relatedPath = item.relatedPath,
+                    sizeBytes = item.sizeBytes,
+                    dedupeKey = item.dedupeKey
+                )
+            }
+            if (rows.isNotEmpty()) {
+                table.upsert(rows) { onConflict = "user_id,dedupe_key" }
+            }
+            resolved.groupBy { it.status }.forEach { (status, items) ->
+                items.map { it.dedupeKey }.chunked(100).forEach { keys ->
+                    table.update(SuggestionStatusPatch(status, now)) {
+                        filter {
+                            eq("source", "app")
+                            isIn("dedupe_key", keys)
+                        }
+                    }
+                }
+            }
+            dao.markClean(dirty.map { it.id })
+        }
+        val localKeys = dao.pending().mapTo(HashSet()) { it.dedupeKey }
+        val remoteKeys = table.select(Columns.list("dedupe_key")) {
+            filter {
+                eq("source", "app")
+                eq("status", "pending")
+            }
+        }.decodeList<DedupeKeyRow>().map { it.dedupeKey }
+        remoteKeys.filter { it !in localKeys }.chunked(100).forEach { keys ->
+            table.delete {
+                filter {
+                    eq("source", "app")
+                    isIn("dedupe_key", keys)
+                }
+            }
+        }
+    }
+
     private fun FileEntity.toNewRow(now: String) = NewFileRow(
         path = path,
         name = name,
@@ -120,6 +180,8 @@ class MetadataSync(
 
     companion object {
         private const val TABLE = "files_index"
+        private const val SUGGESTIONS = "suggestions"
+        private const val MAX_SUGGESTION_ROUNDS = 40
         private const val BATCH = 500
 
         fun describe(error: Throwable): String {

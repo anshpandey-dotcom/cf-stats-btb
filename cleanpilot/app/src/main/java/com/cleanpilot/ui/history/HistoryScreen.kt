@@ -40,8 +40,8 @@ import com.cleanpilot.R
 import com.cleanpilot.core.Format
 import com.cleanpilot.data.db.JournalEntity
 import com.cleanpilot.data.db.RunSummary
-import kotlinx.coroutines.launch
 import java.io.File
+import kotlinx.coroutines.launch
 
 @Composable
 fun HistoryScreen(container: AppContainer, onBack: () -> Unit) {

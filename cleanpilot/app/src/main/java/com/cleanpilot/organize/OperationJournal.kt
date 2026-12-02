@@ -7,11 +7,11 @@ import com.cleanpilot.data.db.AppDatabase
 import com.cleanpilot.data.db.JournalEntity
 import com.cleanpilot.data.db.RunSummary
 import com.cleanpilot.trash.TrashManager
+import java.io.File
+import java.util.UUID
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.withContext
-import java.io.File
-import java.util.UUID
 
 enum class JournalOp { MOVE, RENAME, TRASH }
 

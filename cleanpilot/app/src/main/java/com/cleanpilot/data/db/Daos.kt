@@ -115,3 +115,49 @@ interface RemoteDeleteDao {
     @Query("DELETE FROM remote_deletes WHERE remoteId IN (:ids)")
     suspend fun clear(ids: List<String>)
 }
+
+@Dao
+interface AppSuggestionDao {
+    @Insert(onConflict = OnConflictStrategy.IGNORE)
+    suspend fun insertIgnore(items: List<AppSuggestionEntity>): List<Long>
+
+    @Query("SELECT * FROM app_suggestions WHERE status = 'pending'")
+    suspend fun pending(): List<AppSuggestionEntity>
+
+    @Query("SELECT * FROM app_suggestions WHERE status = 'pending' AND kind = :kind ORDER BY groupKey, sizeBytes DESC")
+    fun observePendingKind(kind: String): Flow<List<AppSuggestionEntity>>
+
+    @Query(
+        "SELECT kind, COUNT(*) AS count, COALESCE(SUM(sizeBytes), 0) AS totalBytes, " +
+            "COALESCE(SUM(CASE WHEN action = 'trash' THEN sizeBytes ELSE 0 END), 0) AS trashBytes " +
+            "FROM app_suggestions WHERE status = 'pending' GROUP BY kind"
+    )
+    fun observeTotals(): Flow<List<KindTotal>>
+
+    @Query("SELECT * FROM app_suggestions WHERE id = :id")
+    suspend fun byId(id: Long): AppSuggestionEntity?
+
+    @Query("UPDATE app_suggestions SET status = :status, resolvedAt = :at, remoteDirty = 1 WHERE id = :id")
+    suspend fun resolve(id: Long, status: String, at: Long)
+
+    @Query("DELETE FROM app_suggestions WHERE id IN (:ids)")
+    suspend fun deleteIds(ids: List<Long>)
+
+    @Query("SELECT * FROM app_suggestions WHERE remoteDirty = 1 LIMIT :limit")
+    suspend fun dirty(limit: Int): List<AppSuggestionEntity>
+
+    @Query("UPDATE app_suggestions SET remoteDirty = 0 WHERE id IN (:ids)")
+    suspend fun markClean(ids: List<Long>)
+
+    @Query("SELECT * FROM app_suggestions WHERE status = 'pending' AND path = :path")
+    suspend fun pendingForPath(path: String): List<AppSuggestionEntity>
+}
+
+@Dao
+interface ProtectionLogDao {
+    @Insert
+    suspend fun insert(entry: ProtectionLogEntity)
+
+    @Query("SELECT * FROM protection_log ORDER BY createdAt DESC LIMIT 100")
+    fun observeRecent(): Flow<List<ProtectionLogEntity>>
+}

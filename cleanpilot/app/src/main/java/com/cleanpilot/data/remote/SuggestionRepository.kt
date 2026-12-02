@@ -2,10 +2,13 @@ package com.cleanpilot.data.remote
 
 import android.content.Context
 import com.cleanpilot.core.FileOps
+import com.cleanpilot.core.ProtectedFileException
+import com.cleanpilot.core.Protection
 import com.cleanpilot.core.StoragePaths
 import com.cleanpilot.data.FileIndex
 import com.cleanpilot.data.db.AppDatabase
 import com.cleanpilot.data.db.FileEntity
+import com.cleanpilot.data.db.ProtectionLogEntity
 import com.cleanpilot.organize.JournalOp
 import com.cleanpilot.organize.OperationJournal
 import com.cleanpilot.trash.TrashManager
@@ -15,6 +18,8 @@ import io.github.jan.supabase.realtime.RealtimeChannel
 import io.github.jan.supabase.realtime.channel
 import io.github.jan.supabase.realtime.decodeRecord
 import io.github.jan.supabase.realtime.postgresChangeFlow
+import java.io.File
+import java.time.Instant
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -25,8 +30,6 @@ import kotlinx.coroutines.flow.onEach
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
-import java.io.File
-import java.time.Instant
 
 data class SuggestionCard(
     val row: SuggestionRow,
@@ -46,7 +49,8 @@ class SuggestionRepository(
     private val index: FileIndex,
     private val trash: TrashManager,
     private val journal: OperationJournal,
-    private val scope: CoroutineScope
+    private val protection: Protection,
+        private val scope: CoroutineScope
 ) {
     private val _feed = MutableStateFlow(SuggestionFeed())
     val feed: StateFlow<SuggestionFeed> = _feed.asStateFlow()
@@ -76,10 +80,15 @@ class SuggestionRepository(
             runCatching {
                 supabase.ensureSignedIn()
                 supabase.client.from(TABLE).select {
-                    filter { eq("status", "pending") }
+                    filter {
+                        eq("status", "pending")
+                        eq("source", "claude")
+                    }
                 }.decodeList<SuggestionRow>()
             }.onSuccess { rows ->
-                val cards = rows.sortedBy { it.id }.map { SuggestionCard(it, db.files().byRemoteId(it.fileId)) }
+                val cards = rows.sortedBy { it.id }
+                    .map { SuggestionCard(it, db.files().byRemoteId(it.fileId)) }
+                    .filter { admit(it) }
                 _feed.update { it.copy(cards = cards, error = null) }
             }.onFailure { error ->
                 _feed.update { it.copy(error = MetadataSync.describe(error)) }
@@ -91,8 +100,9 @@ class SuggestionRepository(
         when (action) {
             is PostgresAction.Insert -> {
                 val row = runCatching { action.decodeRecord<SuggestionRow>() }.getOrNull() ?: return
-                if (row.status != "pending") return
+                if (row.status != "pending" || row.source == "app") return
                 val card = SuggestionCard(row, db.files().byRemoteId(row.fileId))
+                if (!admit(card)) return
                 _feed.update { feed -> feed.copy(cards = feed.cards.filter { it.row.id != row.id } + card) }
             }
             is PostgresAction.Update -> {
@@ -106,8 +116,28 @@ class SuggestionRepository(
         }
     }
 
+    private suspend fun admit(card: SuggestionCard): Boolean {
+        val file = card.file ?: return true
+        if (card.row.action != "trash" || !protection.isProtected(file.path)) return true
+        db.protectionLog().insert(
+            ProtectionLogEntity(
+                path = file.path,
+                source = "claude",
+                message = "Ignored Claude trash suggestion #${card.row.id}: ${card.row.reason.orEmpty()}",
+                createdAt = System.currentTimeMillis()
+            )
+        )
+        runCatching {
+            supabase.client.from(TABLE).update(SuggestionStatusPatch("blocked", Instant.now().toString())) {
+                filter { eq("id", card.row.id) }
+            }
+        }
+        return false
+    }
+
     suspend fun accept(card: SuggestionCard): Result<Unit> = withContext(Dispatchers.IO) { runCatching {
         val file = card.file ?: error("This file is not on the phone index any more")
+        if (card.row.action == "trash") protection.requireTrashable(file.path)
         val runId = journal.newRunId()
         val label = "Claude suggestion #${card.row.id}"
         when (card.row.action) {
@@ -137,7 +167,7 @@ class SuggestionRepository(
             "keep" -> db.files().markKeep(listOf(file.path))
         }
         resolve(card, "applied")
-    }.onFailure { resolve(card, "failed") } }
+    }.onFailure { error -> resolve(card, if (error is ProtectedFileException) "blocked" else "failed") } }
 
     suspend fun reject(card: SuggestionCard) {
         if (card.row.action == "trash") card.file?.let { db.files().markKeep(listOf(it.path)) }

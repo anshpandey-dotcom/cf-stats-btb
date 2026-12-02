@@ -2,20 +2,22 @@ package com.cleanpilot.trash
 
 import android.content.Context
 import com.cleanpilot.core.FileOps
+import com.cleanpilot.core.Protection
 import com.cleanpilot.core.StoragePaths
 import com.cleanpilot.data.FileIndex
 import com.cleanpilot.data.db.AppDatabase
 import com.cleanpilot.data.db.TrashEntity
+import java.io.File
+import java.util.concurrent.TimeUnit
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.withContext
-import java.io.File
-import java.util.concurrent.TimeUnit
 
 class TrashManager(
     private val context: Context,
     private val db: AppDatabase,
-    private val index: FileIndex
+    private val index: FileIndex,
+    private val protection: Protection
 ) {
     val items: Flow<List<TrashEntity>> = db.trash().observeAll()
 
@@ -28,6 +30,7 @@ class TrashManager(
     }
 
     suspend fun moveToTrash(path: String, reason: String): TrashEntity = withContext(Dispatchers.IO) {
+        protection.requireTrashable(path)
         val source = File(path)
         val dir = ensureTrashDir()
         val target = FileOps.uniqueTarget(dir, "${System.currentTimeMillis()}_${source.name}")
@@ -66,6 +69,7 @@ class TrashManager(
         var removed = 0
         for (id in ids) {
             val item = db.trash().byId(id) ?: continue
+            if (protection.isProtected(item.name)) continue
             val file = File(item.trashPath)
             if (!file.exists() || file.delete()) {
                 db.trash().delete(id)
@@ -81,6 +85,8 @@ class TrashManager(
         val cutoff = System.currentTimeMillis() - TimeUnit.DAYS.toMillis(days)
         return deleteForever(db.trash().olderThan(cutoff).map { it.id })
     }
+
+    fun isProtected(item: TrashEntity): Boolean = protection.isProtected(item.name)
 
     companion object {
         const val RETENTION_DAYS = 30L

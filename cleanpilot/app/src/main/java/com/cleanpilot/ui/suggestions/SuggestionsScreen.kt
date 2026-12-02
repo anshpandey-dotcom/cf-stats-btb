@@ -32,16 +32,19 @@ import com.cleanpilot.AppContainer
 import com.cleanpilot.R
 import com.cleanpilot.data.remote.SuggestionCard
 import com.cleanpilot.data.remote.SuggestionRepository
+import com.cleanpilot.preview.PreviewItem
 import com.cleanpilot.ui.components.FileCardContent
 import com.cleanpilot.ui.components.SwipeAction
 import com.cleanpilot.ui.components.SwipeDeck
+import com.cleanpilot.ui.components.TrashGateDialog
 import com.cleanpilot.ui.components.categoryOf
+import com.cleanpilot.ui.components.rememberTrashGate
 import com.cleanpilot.ui.theme.KeepGreen
 import com.cleanpilot.ui.theme.TrashRed
 import kotlinx.coroutines.launch
 
 @Composable
-fun SuggestionsScreen(container: AppContainer) {
+fun SuggestionsScreen(container: AppContainer, onOpenPreview: () -> Unit) {
     val repo = container.suggestions
     val feed by repo.feed.collectAsState()
 
@@ -70,41 +73,75 @@ fun SuggestionsScreen(container: AppContainer) {
                 Text(stringResource(R.string.claude_empty), textAlign = TextAlign.Center)
             }
         } else {
-            SuggestionDeck(feed.cards, repo, Modifier.weight(1f))
+            SuggestionDeck(container, feed.cards, repo, onOpenPreview, Modifier.weight(1f))
         }
     }
 }
 
 @Composable
-private fun SuggestionDeck(cards: List<SuggestionCard>, repo: SuggestionRepository, modifier: Modifier) {
+private fun SuggestionDeck(
+    container: AppContainer,
+    cards: List<SuggestionCard>,
+    repo: SuggestionRepository,
+    onOpenPreview: () -> Unit,
+    modifier: Modifier
+) {
     val scope = rememberCoroutineScope()
     val context = LocalContext.current
+    val gate = rememberTrashGate(container)
     val trashLabel = stringResource(R.string.trash)
     val keepLabel = stringResource(R.string.keep)
     val applyLabel = stringResource(R.string.apply)
     val skipLabel = stringResource(R.string.skip)
-    val top = cards.first()
-    val isTrash = top.row.action == "trash"
-    val left = if (isTrash) SwipeAction(trashLabel, TrashRed, Icons.Filled.Close) else SwipeAction(skipLabel, Color.Gray, Icons.Filled.Close)
-    val right = if (isTrash) SwipeAction(keepLabel, KeepGreen, Icons.Filled.Check) else SwipeAction(applyLabel, KeepGreen, Icons.Filled.Check)
+    val badgeLabel = stringResource(R.string.tab_claude)
+
+    fun accept(card: SuggestionCard) = scope.launch { report(context, repo.accept(card)) }
+    fun reject(card: SuggestionCard) = scope.launch { repo.reject(card) }
+
+    fun open(card: SuggestionCard) {
+        val withFiles = cards.filter { it.file != null }
+        val byPath = withFiles.associateBy { it.file!!.path }
+        container.preview.open(
+            items = withFiles.map {
+                PreviewItem(
+                    path = it.file!!.path,
+                    badge = badgeLabel,
+                    reason = it.row.reason,
+                    canTrash = it.row.action == "trash",
+                    canKeep = it.row.action == "trash"
+                )
+            },
+            index = withFiles.indexOf(card).coerceAtLeast(0),
+            onKeep = { p -> byPath[p.path]?.let { repo.reject(it) } },
+            onTrash = { p -> byPath[p.path]?.let { repo.accept(it).getOrThrow() } }
+        )
+        onOpenPreview()
+    }
 
     SwipeDeck(
         items = cards,
         itemKey = { it.row.id },
-        left = left,
-        right = right,
-        onLeft = { card ->
-            scope.launch {
-                if (card.row.action == "trash") report(context, repo.accept(card)) else repo.reject(card)
+        left = { card ->
+            when {
+                card.row.action != "trash" -> SwipeAction(skipLabel, Color.Gray, Icons.Filled.Close)
+                card.file != null && container.protection.isProtected(card.file.path) -> null
+                else -> SwipeAction(trashLabel, TrashRed, Icons.Filled.Close)
             }
         },
-        onRight = { card ->
-            scope.launch {
-                if (card.row.action == "trash") repo.reject(card) else report(context, repo.accept(card))
-            }
+        right = { card ->
+            if (card.row.action == "trash") SwipeAction(keepLabel, KeepGreen, Icons.Filled.Check)
+            else SwipeAction(applyLabel, KeepGreen, Icons.Filled.Check)
+        },
+        onLeft = { card -> if (card.row.action == "trash") accept(card) else reject(card) },
+        onRight = { card -> if (card.row.action == "trash") reject(card) else accept(card) },
+        onTap = { card -> if (card.file != null) open(card) },
+        allowLeft = { card -> card.row.action != "trash" || card.file == null || gate.allows(card.file.path) },
+        onLeftBlocked = { card ->
+            card.file?.let { file -> gate.block(file.path, trash = { accept(card) }, open = { open(card) }) }
         },
         modifier = modifier
     ) { card -> SuggestionContent(card) }
+    TrashGateDialog(gate)
 }
 
 private fun report(context: android.content.Context, result: Result<Unit>) {
@@ -136,6 +173,6 @@ private fun SuggestionContent(card: SuggestionCard) {
         modifiedAt = file.modifiedAt,
         category = categoryOf(file.category),
         badge = badge,
-        reason = row.reason
+        reason = listOfNotNull(row.reason, stringResource(R.string.review_tap_to_open)).joinToString("\n")
     )
 }

@@ -1,6 +1,7 @@
 package com.cleanpilot.organize
 
 import com.cleanpilot.core.FileCategory
+import com.cleanpilot.core.Protection
 import com.cleanpilot.core.StoragePaths
 import com.cleanpilot.data.db.AppDatabase
 import com.cleanpilot.data.db.FileEntity
@@ -15,9 +16,10 @@ data class PlanItem(
     val sourceName: String get() = File(sourcePath).name
     val targetName: String get() = File(targetPath).name
     val targetFolder: String get() = File(targetPath).parentFile?.name.orEmpty()
+    val targetDisplay: String get() = targetPath.removePrefix(StoragePaths.root.absolutePath).trimStart('/')
 }
 
-class OrganizePlanner(private val db: AppDatabase) {
+class OrganizePlanner(private val db: AppDatabase, private val protection: Protection) {
 
     suspend fun plan(sourceRoots: Set<String>): List<PlanItem> {
         val base = StoragePaths.organizedDir
@@ -25,7 +27,7 @@ class OrganizePlanner(private val db: AppDatabase) {
         return db.files().all()
             .asSequence()
             .filter { it.root in sourceRoots }
-            .filter { !StoragePaths.isInside(File(it.path), base) }
+            .filter { !StoragePaths.isInside(File(it.path), base) && !protection.isInAddonFolder(it.path) }
             .filter { File(it.path).exists() }
             .sortedBy { it.path }
             .map { file -> toPlanItem(file, base, reserved) }
@@ -34,7 +36,7 @@ class OrganizePlanner(private val db: AppDatabase) {
 
     private fun toPlanItem(file: FileEntity, base: File, reserved: MutableSet<String>): PlanItem {
         val category = runCatching { FileCategory.valueOf(file.category) }.getOrDefault(FileCategory.OTHERS)
-        val dir = File(base, category.folderName)
+        val dir = if (protection.isMinecraft(file.path)) protection.addonTargetDir(file.path) else File(base, category.folderName)
         val target = reserveName(dir, file.name, reserved)
         return PlanItem(file.path, file.sizeBytes, category, target.absolutePath)
     }

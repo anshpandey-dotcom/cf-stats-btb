@@ -62,3 +62,41 @@ data class CategoryTotal(
     val count: Int,
     val totalBytes: Long
 )
+
+@Entity(
+    tableName = "app_suggestions",
+    indices = [Index(value = ["dedupeKey"], unique = true), Index("status"), Index("kind")]
+)
+data class AppSuggestionEntity(
+    @PrimaryKey(autoGenerate = true) val id: Long = 0,
+    val dedupeKey: String,
+    val kind: String,
+    val action: String,
+    val path: String,
+    val targetDir: String? = null,
+    val relatedPath: String? = null,
+    val groupKey: String? = null,
+    val role: String? = null,
+    val reason: String,
+    val sizeBytes: Long,
+    val status: String = "pending",
+    val createdAt: Long,
+    val resolvedAt: Long? = null,
+    val remoteDirty: Boolean = true
+)
+
+@Entity(tableName = "protection_log")
+data class ProtectionLogEntity(
+    @PrimaryKey(autoGenerate = true) val id: Long = 0,
+    val path: String,
+    val source: String,
+    val message: String,
+    val createdAt: Long
+)
+
+data class KindTotal(
+    val kind: String,
+    val count: Int,
+    val totalBytes: Long,
+    val trashBytes: Long
+)

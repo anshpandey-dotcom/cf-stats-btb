@@ -5,18 +5,18 @@ import com.cleanpilot.core.StoragePaths
 import com.cleanpilot.data.db.AppDatabase
 import com.cleanpilot.data.db.FileEntity
 import com.cleanpilot.data.db.RemoteDeleteEntity
+import java.io.File
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
-import kotlinx.coroutines.currentCoroutineContext
-import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.yield
-import java.io.File
 
 data class ScanState(
     val running: Boolean = false,

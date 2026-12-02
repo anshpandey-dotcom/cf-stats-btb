@@ -17,7 +17,6 @@
     <string name="undo">Undo</string>
 
     <string name="tab_home">Home</string>
-    <string name="tab_clean">Clean</string>
     <string name="tab_claude">Claude</string>
     <string name="tab_organize">Organize</string>
     <string name="tab_trash">Trash</string>
@@ -46,11 +45,6 @@
     <string name="home_cloud_last">Last upload: %1$s</string>
     <string name="home_cloud_sync_now">Upload now</string>
     <string name="home_by_type">By type</string>
-
-    <string name="cleanup_title">Cleanup</string>
-    <string name="cleanup_body">Offline checks found these. Review them card by card: swipe left to send to Trash, right to keep.</string>
-    <string name="cleanup_nothing">Nothing to clean right now. Run a scan from Home first.</string>
-    <string name="cleanup_group_stats">%1$d files • %2$s</string>
     <string name="cleanup_review">Review</string>
     <string name="cleanup_trash_all">Trash all</string>
     <string name="cleanup_confirm_title">Move all to Trash?</string>
@@ -60,7 +54,6 @@
     <string name="cleanup_find">Find empty folders</string>
     <string name="cleanup_no_empty_folders">No empty folders found.</string>
     <string name="cleanup_empty_confirm">Permanently remove %1$d empty folders?</string>
-    <string name="cleanup_left">%1$d left</string>
     <string name="cleanup_all_reviewed">All reviewed.</string>
 
     <string name="kind_duplicate">Duplicates</string>
@@ -116,4 +109,59 @@
     <string name="trash_days_left">%1$d days left</string>
     <string name="trash_restored_to">Restored to %1$s</string>
     <string name="trash_restore_missing">That file is no longer in the Trash folder.</string>
+    <string name="next">Next</string>
+    <string name="previous">Previous</string>
+    <string name="tab_review">Review</string>
+    <string name="protected_badge">Protected</string>
+
+    <string name="review_title">Review</string>
+    <string name="review_reclaimable">%1$s reclaimable</string>
+    <string name="review_body">Everything here is only a suggestion. Nothing moves or goes to Trash until you swipe or tap.</string>
+    <string name="review_nothing">No suggestions right now. Run a scan from Home first.</string>
+    <string name="review_stats">%1$d files • %2$s reclaimable</string>
+    <string name="review_move_stats">%1$d files to move • %2$s</string>
+    <string name="review_open">Open</string>
+    <string name="review_deck_hint">%1$d left. Tap a card to open the file. Swipe left for Trash, right to keep.</string>
+    <string name="review_tap_to_open">Tap to open before deciding.</string>
+
+    <string name="kind_version">Older versions</string>
+    <string name="kind_recording">Screen recordings</string>
+    <string name="kind_addon">Minecraft addons to move</string>
+    <string name="kind_claude">From Claude</string>
+
+    <string name="version_final">Final</string>
+    <string name="version_role_older">Older version</string>
+    <string name="version_role_duplicate">Exact copy</string>
+    <string name="version_hint">The highlighted file is kept as the final version. Swipe an older file left for Trash or right to keep it, or tap to compare.</string>
+
+    <string name="addon_protected_note">Minecraft files are protected. They are never trashed or deleted, only moved into the Minecraft Addons folder.</string>
+    <string name="addon_subfolders">Sort addons by name</string>
+    <string name="addon_subfolders_body">Put each addon in its own subfolder inside Minecraft Addons, so all versions of one addon stay together.</string>
+    <string name="addon_move">Move</string>
+    <string name="addon_move_all">Move all</string>
+    <string name="addon_move_all_count">Move all %1$d to Minecraft Addons</string>
+    <string name="addon_confirm_title">Move to Minecraft Addons?</string>
+    <string name="addon_confirm_body">%1$d files will be moved into the Minecraft Addons folder. Nothing is deleted, existing names get a number instead of being overwritten, and you can undo this from History.</string>
+    <string name="addon_nothing">All Minecraft files are already in the Minecraft Addons folder.</string>
+
+    <string name="gate_title">Trash without opening?</string>
+    <string name="gate_body">You have not opened %1$s yet. Open it first, or send it to Trash anyway. You can restore it from Trash for 30 days.</string>
+    <string name="gate_open">Open file</string>
+    <string name="gate_trash_anyway">Trash anyway</string>
+
+    <string name="preview_position">%1$d of %2$d</string>
+    <string name="preview_open_with">Open with</string>
+    <string name="preview_no_app">No app on this phone can open this file.</string>
+    <string name="preview_no_inline">This file type cannot be shown here.</string>
+
+    <string name="settings_title">Settings</string>
+    <string name="settings_confirm_unopened">Ask before trashing unopened files</string>
+    <string name="settings_confirm_unopened_body">Swiping left on a file you have not opened shows a confirmation first.</string>
+    <string name="settings_protected_title">Protected types</string>
+    <string name="settings_protected_body">Files with these extensions are never trashed or deleted anywhere in the app, including Claude suggestions and bulk actions. The Minecraft types cannot be removed.</string>
+    <string name="settings_protected_add_hint">Extension, for example psd</string>
+    <string name="settings_add">Add</string>
+    <string name="settings_blocked_title">Blocked actions</string>
+    <string name="settings_blocked_empty">Nothing blocked yet.</string>
 </resources>
+

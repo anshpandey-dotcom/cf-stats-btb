@@ -45,7 +45,28 @@ data class SuggestionRow(
     @SerialName("new_name") val newName: String? = null,
     val reason: String? = null,
     val status: String = "pending",
-    @SerialName("created_at") val createdAt: String? = null
+    @SerialName("created_at") val createdAt: String? = null,
+    val source: String? = null
+)
+
+@Serializable
+data class AppSuggestionRow(
+    @SerialName("file_id") val fileId: String,
+    val action: String,
+    @SerialName("target_folder") val targetFolder: String?,
+    val reason: String,
+    val status: String,
+    val source: String,
+    val kind: String,
+    @SerialName("group_key") val groupKey: String?,
+    @SerialName("related_path") val relatedPath: String?,
+    @SerialName("size_bytes") val sizeBytes: Long,
+    @SerialName("dedupe_key") val dedupeKey: String
+)
+
+@Serializable
+data class DedupeKeyRow(
+    @SerialName("dedupe_key") val dedupeKey: String
 )
 
 @Serializable
