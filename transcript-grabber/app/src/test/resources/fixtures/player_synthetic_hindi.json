@@ -1,0 +1,32 @@
+{
+  "playabilityStatus": {"status": "OK", "playableInEmbed": true},
+  "streamingData": {
+    "adaptiveFormats": [
+      {"itag": 140, "mimeType": "audio/mp4", "audioTrack": {"displayName": "Hindi original", "id": "hi.4", "audioIsDefault": true}},
+      {"itag": 140, "mimeType": "audio/mp4", "audioTrack": {"displayName": "English (United States) dubbed-auto", "id": "en-US.3", "audioIsDefault": false}}
+    ]
+  },
+  "captions": {
+    "playerCaptionsTracklistRenderer": {
+      "captionTracks": [
+        {"baseUrl": "https://www.youtube.com/api/timedtext?v=AbCdEfGhIjK&ei=x&caps=asr&opi=1&xoaf=5&hl=en&ip=0.0.0.0&ipbits=0&expire=1&sparams=ip&signature=s&key=yt8&kind=asr&lang=hi&fmt=srv3", "name": {"runs": [{"text": "Hindi (auto-generated)"}]}, "vssId": "a.hi", "languageCode": "hi", "kind": "asr", "isTranslatable": true, "trackName": ""},
+        {"baseUrl": "https://www.youtube.com/api/timedtext?v=AbCdEfGhIjK&ei=x&opi=1&xoaf=5&hl=en&ip=0.0.0.0&ipbits=0&expire=1&sparams=ip&signature=s&key=yt8&lang=en&fmt=srv3", "name": {"runs": [{"text": "English"}]}, "vssId": ".en", "languageCode": "en", "isTranslatable": true, "trackName": ""},
+        {"baseUrl": "https://www.youtube.com/api/timedtext?v=AbCdEfGhIjK&ei=x&opi=1&xoaf=5&lang=es&fmt=srv3", "name": {"runs": [{"text": "Spanish (auto-dubbed)"}]}, "vssId": ".es", "languageCode": "es", "isTranslatable": false, "trackName": ""}
+      ],
+      "audioTracks": [{"captionTrackIndices": [0, 1, 2], "defaultCaptionTrackIndex": 1, "visibility": "UNKNOWN", "hasDefaultTrack": true}],
+      "translationLanguages": [{"languageCode": "de", "languageName": {"runs": [{"text": "German"}]}}],
+      "defaultAudioTrackIndex": 0
+    }
+  },
+  "videoDetails": {
+    "videoId": "AbCdEfGhIjK",
+    "title": "Sample video, made up for tests",
+    "lengthSeconds": "754",
+    "keywords": ["cooking", "recipe", "dal"],
+    "channelId": "UCaaaaaaaaaaaaaaaaaaaaaa",
+    "shortDescription": "First line of the description\n\nSecond line\nThird line\nFourth line",
+    "viewCount": "1234567",
+    "author": "Sample Channel",
+    "isLiveContent": false
+  }
+}
