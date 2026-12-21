@@ -1,0 +1,103 @@
+<!DOCTYPE html>
+<html lang="hi">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover">
+<title>हस्तरेखा</title>
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+<video id="video" playsinline muted autoplay></video>
+<canvas id="stage"></canvas>
+
+<div id="guide" class="guide">
+  <svg viewBox="0 0 200 260">
+    <path d="M58 250 C40 200 34 170 30 140 L22 92 C20 80 36 76 40 90 L50 128 L48 40 C48 26 66 26 66 40 L70 112 L76 22 C77 8 96 8 96 22 L96 110 L104 30 C106 16 124 18 122 32 L116 116 L130 62 C134 48 152 52 148 66 L134 150 C128 190 120 220 112 250 Z"/>
+  </svg>
+  <p>हथेली को फ्रेम में लाएँ</p>
+</div>
+
+<header class="topbar">
+  <div class="top-left">
+    <button id="homeBtn" class="icon-btn" aria-label="home">
+      <svg viewBox="0 0 24 24"><path d="M15.4 5.4 14 4l-8 8 8 8 1.4-1.4L8.8 12z"/></svg>
+    </button>
+    <button id="flashBtn" class="icon-btn" aria-label="flash">
+      <svg viewBox="0 0 24 24"><path d="M7 2v11h3v9l7-12h-4l4-8z"/></svg>
+    </button>
+  </div>
+  <div class="brand">
+    <span class="brand-title">हस्तरेखा</span>
+    <span class="brand-sub">वास्तु पाम रीडर</span>
+  </div>
+  <button id="infoBtn" class="icon-btn" aria-label="info">
+    <svg viewBox="0 0 24 24"><path d="M11 7h2v2h-2zm0 4h2v6h-2zm1-9a10 10 0 100 20 10 10 0 000-20zm0 18a8 8 0 110-16 8 8 0 010 16z"/></svg>
+  </button>
+</header>
+
+<div id="status" class="status">कैमरा शुरू हो रहा है…</div>
+
+<section id="sheet" class="sheet">
+  <div class="sheet-handle"></div>
+  <div class="sheet-head">
+    <span class="om">ॐ</span>
+    <h2>आपकी हस्तरेखा</h2>
+    <button id="closeSheet" class="close">✕</button>
+  </div>
+  <div id="reading" class="reading"></div>
+  <div class="sheet-actions">
+    <button id="saveReading" class="pill primary">फोटो सहेजें</button>
+    <button id="rescan" class="pill">फिर से स्कैन</button>
+  </div>
+</section>
+
+<footer class="bottombar">
+  <div class="modes">
+    <button class="mode active" data-mode="scan">स्कैन</button>
+    <button class="mode" data-mode="photo">फोटो</button>
+  </div>
+  <div class="controls">
+    <button id="thumb" class="thumb" aria-label="gallery"></button>
+    <button id="shutter" class="shutter" aria-label="shutter"><span></span></button>
+    <button id="flipBtn" class="icon-btn round" aria-label="flip">
+      <svg viewBox="0 0 24 24"><path d="M20 5h-3.2L15 3H9L7.2 5H4a2 2 0 00-2 2v12a2 2 0 002 2h16a2 2 0 002-2V7a2 2 0 00-2-2zm-8 13a5 5 0 01-4.6-3H9l-2.5-3L4 15h1.3A7 7 0 0012 20zm6.7-6A7 7 0 0012 6v0a5 5 0 014.6 3H15l2.5 3L20 9h-1.3z"/></svg>
+    </button>
+  </div>
+  <div class="credit">Made By Ansh</div>
+</footer>
+
+<div id="preview" class="preview">
+  <img id="previewImg" alt="">
+  <button id="closePreview" class="pill">बंद करें</button>
+</div>
+
+<div id="info" class="preview info">
+  <div class="info-card">
+    <h3>कैसे इस्तेमाल करें</h3>
+    <p>१. हथेली खोलकर कैमरे के सामने रखें।</p>
+    <p>२. पूरी हथेली फ्रेम में हो, रोशनी अच्छी हो (अँधेरे में फ़्लैश अपने आप चालू होगा)।</p>
+    <p>३. स्कैन दबाएँ और 4 सेकंड हाथ स्थिर रखें — आपकी असली रेखाएँ पढ़ी जाएँगी।</p>
+    <p>४. फोटो मोड में बटन दबाकर तस्वीर सहेजें।</p>
+    <p class="note">यह ऐप केवल मनोरंजन हेतु है।</p>
+    <button id="closeInfo" class="pill primary">ठीक है</button>
+  </div>
+</div>
+
+<div id="flash" class="flash"></div>
+<div id="toast" class="toast"></div>
+
+<script>
+(function () {
+  var goHome = function () { location.href = "../index.html#/home"; };
+  window.onBack = function () { goHome(); return true; };
+  document.getElementById("homeBtn").addEventListener("click", goHome);
+  if (window.Android && window.Android.insets) {
+    var p = String(window.Android.insets()).split(",");
+    document.documentElement.style.setProperty("--st", p[0] + "px");
+    document.documentElement.style.setProperty("--sb", p[1] + "px");
+  }
+})();
+</script>
+<script type="module" src="app.js"></script>
+</body>
+</html>
