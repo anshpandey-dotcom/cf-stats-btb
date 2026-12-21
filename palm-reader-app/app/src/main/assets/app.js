@@ -28,6 +28,10 @@ const state = {
   facing: "environment",
   stream: null,
   torch: false,
+  torchUserOff: false,
+  light: 255,
+  lightAt: 0,
+  darkSince: 0,
   landmarker: null,
   mode: "scan",
   raw: null,
@@ -68,6 +72,80 @@ function toast(text, ms = 1800) {
   el.classList.add("show");
   clearTimeout(toastTimer);
   toastTimer = setTimeout(() => el.classList.remove("show"), ms);
+}
+
+const lightCanvas = document.createElement("canvas");
+lightCanvas.width = 48;
+lightCanvas.height = 36;
+const lightCtx = lightCanvas.getContext("2d", { willReadFrequently: true });
+
+function torchTrack() {
+  const track = state.stream && state.stream.getVideoTracks()[0];
+  if (!track || track.readyState !== "live") return null;
+  const caps = track.getCapabilities ? track.getCapabilities() : {};
+  return caps.torch ? track : null;
+}
+
+async function setTorch(on) {
+  const track = torchTrack();
+  if (!track) return false;
+  await track.applyConstraints({ advanced: [{ torch: on }] }).catch(() => {});
+  state.torch = on;
+  $("flashBtn").classList.toggle("on", on);
+  return true;
+}
+
+function measureLight() {
+  const vw = video.videoWidth;
+  const vh = video.videoHeight;
+  let x0 = vw * 0.25;
+  let y0 = vh * 0.25;
+  let x1 = vw * 0.75;
+  let y1 = vh * 0.75;
+  if (state.raw) {
+    const pts = [0, 1, 5, 9, 13, 17].map((k) => state.raw[k]);
+    x0 = Math.max(0, Math.min(...pts.map((p) => p.x)) * vw);
+    x1 = Math.min(vw, Math.max(...pts.map((p) => p.x)) * vw);
+    y0 = Math.max(0, Math.min(...pts.map((p) => p.y)) * vh);
+    y1 = Math.min(vh, Math.max(...pts.map((p) => p.y)) * vh);
+  }
+  if (x1 - x0 < 4 || y1 - y0 < 4) return state.light;
+  lightCtx.drawImage(video, x0, y0, x1 - x0, y1 - y0, 0, 0, 48, 36);
+  const d = lightCtx.getImageData(0, 0, 48, 36).data;
+  let sum = 0;
+  for (let i = 0; i < d.length; i += 4) sum += d[i] * 0.3 + d[i + 1] * 0.59 + d[i + 2] * 0.11;
+  return sum / (d.length / 4);
+}
+
+function autoTorch(now) {
+  if (now - state.lightAt < 600) return;
+  state.lightAt = now;
+  state.light = measureLight();
+  if (state.torch || state.torchUserOff || state.light >= 75 || !torchTrack()) {
+    state.darkSince = 0;
+    return;
+  }
+  if (!state.darkSince) state.darkSince = now;
+  if (now - state.darkSince > 1200) {
+    state.darkSince = 0;
+    setTorch(true).then((done) => done && toast("रोशनी कम है — फ़्लैश अपने आप चालू किया"));
+  }
+}
+
+function stopCamera() {
+  const stream = state.stream;
+  if (!stream) return;
+  const track = stream.getVideoTracks()[0];
+  if (state.torch && track) track.applyConstraints({ advanced: [{ torch: false }] }).catch(() => {});
+  stream.getTracks().forEach((t) => t.stop());
+  state.stream = null;
+  state.torch = false;
+  $("flashBtn").classList.remove("on");
+  if (state.scanning) {
+    state.scanning = false;
+    state.creases = [];
+    shutter.classList.remove("busy");
+  }
 }
 
 async function startCamera() {
@@ -307,7 +385,7 @@ function drawScan(lm, now) {
   const x1 = Math.max(...xs) + pad;
   const y0 = Math.min(...ys) - pad;
   const y1 = Math.max(...ys) + pad;
-  const t = Math.min(1, (now - state.scanStart) / SCAN_MS);
+  const t = Math.max(0, Math.min(1, (now - state.scanStart) / SCAN_MS));
   const sweep = (Math.sin(t * Math.PI * 4 - Math.PI / 2) + 1) / 2;
   const y = y0 + (y1 - y0) * sweep;
 
@@ -346,6 +424,7 @@ function drawScan(lm, now) {
 }
 
 function scanTick(now) {
+  if (now < state.scanStart) return;
   if (now - state.lastSample >= SAMPLE_EVERY && state.raw) {
     const fit = checkFraming(state.raw, video.videoWidth, video.videoHeight);
     if (fit === "ok") {
@@ -378,6 +457,8 @@ function frame(now) {
   }
   ctx.drawImage(video, r.dx, r.dy, r.vw * r.scale, r.vh * r.scale);
   ctx.restore();
+
+  autoTorch(now);
 
   if (!state.landmarker) {
     setStatus("मॉडल लोड हो रहा है…");
@@ -445,6 +526,12 @@ function startScan() {
     toast(fit === "far" ? "हाथ थोड़ा पास लाएँ" : "पूरी हथेली फ्रेम में लाएँ");
     return;
   }
+  let delay = 0;
+  if (!state.torch && !state.torchUserOff && state.light < 85 && torchTrack()) {
+    setTorch(true);
+    toast("रोशनी कम है — फ़्लैश अपने आप चालू किया");
+    delay = 800;
+  }
   scanner.reset();
   state.result = null;
   state.reading = null;
@@ -452,7 +539,7 @@ function startScan() {
   state.previewAt = 0;
   state.lastSample = 0;
   state.scanning = true;
-  state.scanStart = performance.now();
+  state.scanStart = performance.now() + delay;
   shutter.classList.add("busy");
   setMode("scan");
   closeSheet();
@@ -545,14 +632,15 @@ function buildReading(result, rawLm) {
     const len = extent(L.life.points, "v").span / 0.76;
     const start = L.life.points.reduce((a, p) => (p.v < a.v ? p : a));
     const wide = extent(L.life.points, "u").max - start.u > 0.28;
-    let text = len > 0.72
+    const long = len > 0.72 || (L.life.toEdge && len > 0.45);
+    let text = long
       ? L.life.strength > 0.55
         ? "लंबी और गहरी — अच्छा स्वास्थ्य, भरपूर ऊर्जा और दीर्घायु के संकेत।"
         : "लंबी है — जीवन में स्थिरता और अच्छी सहनशक्ति।"
       : "छोटी दिखती है — इसका अर्थ कम आयु नहीं, बल्कि जीवन में तेज़ बदलाव और स्वतंत्र सोच है।";
     if (wide) text += " अंगूठे के चारों ओर चौड़ा घेरा — उत्साही और जोशीला स्वभाव।";
     rows.push(["जीवन रेखा", text]);
-    if (len <= 0.72 || L.life.strength < 0.45) remedies.push(sunRemedy);
+    if (!long || L.life.strength < 0.45) remedies.push(sunRemedy);
   } else {
     rows.push(["जीवन रेखा", "साफ़ नहीं दिखी — अच्छी रोशनी में दोबारा स्कैन करें। सेहत और दिनचर्या का ध्यान रखें।"]);
     remedies.push(sunRemedy);
@@ -789,16 +877,13 @@ function bindUi() {
   });
 
   $("flashBtn").addEventListener("click", async () => {
-    const track = state.stream && state.stream.getVideoTracks()[0];
-    if (!track) return;
-    const caps = track.getCapabilities ? track.getCapabilities() : {};
-    if (!caps.torch) {
+    if (!torchTrack()) {
       toast("इस कैमरे में फ़्लैश उपलब्ध नहीं");
       return;
     }
-    state.torch = !state.torch;
-    await track.applyConstraints({ advanced: [{ torch: state.torch }] }).catch(() => {});
-    $("flashBtn").classList.toggle("on", state.torch);
+    const on = !state.torch;
+    state.torchUserOff = !on;
+    await setTorch(on);
   });
 
   $("closeSheet").addEventListener("click", closeSheet);
@@ -843,5 +928,12 @@ window.onCameraReady = () => {
   const track = state.stream && state.stream.getVideoTracks()[0];
   if (!track || track.readyState === "ended" || track.muted) startCamera();
 };
+
+window.onAppPause = stopCamera;
+
+document.addEventListener("visibilitychange", () => {
+  if (document.hidden) stopCamera();
+  else window.onCameraReady();
+});
 
 main();

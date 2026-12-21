@@ -1,6 +1,6 @@
 const U0 = -0.15;
 const U1 = 1.08;
-const V0 = -0.06;
+const V0 = -0.2;
 const V1 = 1.04;
 
 const add = (a, b) => ({ x: a.x + b.x, y: a.y + b.y });
@@ -20,16 +20,17 @@ export function palmFrame(lm) {
 
 export function palmOutline(lm) {
   const width = sub(lm[17], lm[5]);
-  return [lm[0], lm[1], lm[2], lm[5], lm[9], lm[13], lm[17], add(lm[0], mul(width, 0.55))];
+  const base = (a, b) => lerp(lm[a], lm[b], 0.22);
+  return [lm[0], lm[1], lm[2], base(5, 6), base(9, 10), base(13, 14), base(17, 18), add(lm[17], mul(sub(lm[0], lm[17]), 0.3)), add(lm[0], mul(width, 0.55))];
 }
 
 export function checkFraming(lm, vw, vh) {
-  const pts = palmOutline(lm.map((p) => ({ x: p.x * vw, y: p.y * vh })));
-  const m = 0.02;
-  const inside = pts.every((p) => p.x > vw * m && p.x < vw * (1 - m) && p.y > vh * m && p.y < vh * (1 - m));
+  const px = lm.map((p) => ({ x: p.x * vw, y: p.y * vh }));
+  const core = [1, 2, 5, 9, 13, 17].map((k) => px[k]);
+  const m = 0.01;
+  const inside = core.every((p) => p.x > vw * m && p.x < vw * (1 - m) && p.y > vh * m && p.y < vh * (1 - m));
   if (!inside) return "frame";
-  const len = dist(pts[0], pts[4]);
-  if (len < Math.min(vw, vh) * 0.2) return "far";
+  if (dist(px[0], px[9]) < Math.min(vw, vh) * 0.2) return "far";
   return "ok";
 }
 
@@ -197,6 +198,7 @@ export function ridgeMap(gray, mask, W, H) {
 
 function tracePath(R, W, H, opts) {
   const { axis, from, to, band } = opts;
+  const reach = opts.reach || 2;
   const along = axis === "u" ? W : H;
   const across = axis === "u" ? H : W;
   const a0 = Math.max(0, Math.round(from * (along - 1)));
@@ -211,43 +213,48 @@ function tracePath(R, W, H, opts) {
     const [lo, hi] = band(k / (n - 1), a0 + k);
     limits.push([Math.max(0, Math.round(lo * (across - 1))), Math.min(across - 1, Math.round(hi * (across - 1)))]);
   }
-  for (let c = limits[0][0]; c <= limits[0][1]; c++) score[c] = at(a0, c);
-  for (let k = 1; k < n; k++) {
+  const bias = 0.3;
+  let bestScore = 0;
+  let endK = -1;
+  let endC = -1;
+  for (let k = 0; k < n; k++) {
     const [lo, hi] = limits[k];
     for (let c = lo; c <= hi; c++) {
-      let best = -1e9;
+      let best = 0;
       let arg = -1;
-      for (let d = -2; d <= 2; d++) {
-        const pc = c + d;
-        if (pc < 0 || pc >= across) continue;
-        const s = score[(k - 1) * across + pc] - Math.abs(d) * 0.12 - (Math.abs(d) > 1 ? 0.15 : 0);
-        if (s > best) {
-          best = s;
-          arg = pc;
+      if (k > 0) {
+        for (let d = -reach; d <= reach; d++) {
+          const pc = c + d;
+          if (pc < 0 || pc >= across) continue;
+          const s = score[(k - 1) * across + pc] - Math.abs(d) * 0.08 - (Math.abs(d) > 1 ? 0.12 : 0);
+          if (s > best) {
+            best = s;
+            arg = pc;
+          }
         }
       }
-      if (arg < 0 || best < -1e8) continue;
-      score[k * across + c] = best + at(a0 + k, c);
+      const value = best + at(a0 + k, c) - bias;
+      score[k * across + c] = value;
       back[k * across + c] = arg;
+      if (value > bestScore) {
+        bestScore = value;
+        endK = k;
+        endC = c;
+      }
     }
   }
-  let end = -1;
-  let bestEnd = -1e9;
-  for (let c = 0; c < across; c++) {
-    if (score[(n - 1) * across + c] > bestEnd) {
-      bestEnd = score[(n - 1) * across + c];
-      end = c;
-    }
-  }
-  if (end < 0) return null;
-  const cells = new Array(n);
-  let c = end;
-  for (let k = n - 1; k >= 0; k--) {
-    cells[k] = axis === "u" ? { x: a0 + k, y: c } : { x: c, y: a0 + k };
+  if (endK < 0) return null;
+  const cells = [];
+  let c = endC;
+  for (let k = endK; k >= 0 && c >= 0; k--) {
+    cells.push(axis === "u" ? { x: a0 + k, y: c } : { x: c, y: a0 + k });
     c = back[k * across + c];
-    if (c < 0 && k > 0) return null;
   }
-  return trimPath(cells, R, W);
+  cells.reverse();
+  if (cells.length < n * 0.15) return null;
+  const trimmed = trimPath(cells, R, W);
+  if (trimmed) trimmed.coverage = trimmed.cells.length / n;
+  return trimmed;
 }
 
 function trimPath(cells, R, W) {
@@ -381,7 +388,7 @@ function minorLines(R, W, H) {
 
 function toUV(cells, W, H) {
   const pts = cells.map((p) => ({ u: U0 + ((U1 - U0) * p.x) / (W - 1), v: V0 + ((V1 - V0) * p.y) / (H - 1) }));
-  const win = 5;
+  const win = 2;
   const smooth = pts.map((_, i) => {
     let su = 0;
     let sv = 0;
@@ -394,10 +401,55 @@ function toUV(cells, W, H) {
     }
     return { u: su / c, v: sv / c };
   });
-  const step = Math.max(1, Math.floor(smooth.length / 18));
+  const step = Math.max(1, Math.floor(smooth.length / 36));
   const out = smooth.filter((_, i) => i % step === 0);
   if (out[out.length - 1] !== smooth[smooth.length - 1]) out.push(smooth[smooth.length - 1]);
   return out;
+}
+
+const ok = (line, min) => line && line.coverage > 0.2 && line.strength > min;
+const weight = (line) => (line ? line.cells.length * line.strength : 0);
+
+function rowsOf(line) {
+  const rows = new Map();
+  if (line) line.cells.forEach((p) => rows.set(p.x, p.y));
+  return rows;
+}
+
+function traceHeartHead(R, W, H, vOf, uOf) {
+  const gap = vOf(0.05) - vOf(0);
+  const heartOpts = (limit) => ({
+    axis: "u",
+    from: uOf(0.1),
+    to: uOf(1.08),
+    band: (t, x) => {
+      const hi = limit.has(x) ? limit.get(x) / (H - 1) - gap : vOf(0.22);
+      return [vOf(-0.15), Math.min(vOf(0.22), hi)];
+    }
+  });
+  const headOpts = (limit) => ({
+    axis: "u",
+    from: uOf(-0.1),
+    to: uOf(0.96),
+    band: (t, x) => {
+      const lo = limit.has(x) ? limit.get(x) / (H - 1) + gap : vOf(0.04);
+      return [Math.max(vOf(0.03), lo), vOf(0.62)];
+    }
+  });
+  const run = (firstOpts, secondOpts, firstMin, secondMin) => {
+    const work = R.slice();
+    const first = tracePath(work, W, H, firstOpts(new Map()));
+    const a = ok(first, firstMin) ? first : null;
+    if (a) suppress(work, W, H, a.cells, 2);
+    const second = tracePath(work, W, H, secondOpts(rowsOf(a)));
+    const b = ok(second, secondMin) ? second : null;
+    if (b) suppress(work, W, H, b.cells, 2);
+    return { a, b, work, total: weight(a) + weight(b) };
+  };
+  const heartFirst = run(heartOpts, headOpts, 0.5, 0.5);
+  const headFirst = run(headOpts, heartOpts, 0.5, 0.5);
+  if (heartFirst.total >= headFirst.total) return { heart: heartFirst.a, head: heartFirst.b, work: heartFirst.work };
+  return { heart: headFirst.b, head: headFirst.a, work: headFirst.work };
 }
 
 export class PalmScanner {
@@ -488,58 +540,37 @@ export class PalmScanner {
     const vOf = (t) => (t - V0) / (V1 - V0);
     const lines = {};
 
-    const heart = tracePath(work, W, H, {
-      axis: "u",
-      from: uOf(0.08),
-      to: uOf(1.06),
-      band: () => [vOf(0.06), vOf(0.4)]
-    });
-    const heartRow = new Map();
-    if (heart && heart.coverage > 0.2 && heart.strength > 0.5) {
-      heart.cells.forEach((p) => heartRow.set(p.x, p.y));
-      lines.heart = heart;
-      suppress(work, W, H, heart.cells, 2);
-    }
-
     const life = tracePath(work, W, H, {
       axis: "v",
-      from: vOf(0.24),
+      from: vOf(0.06),
       to: vOf(1.02),
-      band: (t) => [uOf(-0.12 + 0.2 * t), uOf(0.25 + 0.3 * t)]
+      band: (t) => [uOf(-0.15 + 0.25 * t), uOf(0.22 + 0.38 * t)]
     });
     if (life && life.coverage > 0.2 && life.strength > 0.5) {
       lines.life = life;
       suppress(work, W, H, life.cells, 2);
     }
 
-    const head = tracePath(work, W, H, {
-      axis: "u",
-      from: uOf(-0.06),
-      to: uOf(0.96),
-      band: (t, x) => {
-        const hr = heartRow.get(x);
-        const lo = hr !== undefined ? hr / (H - 1) + 0.07 / (V1 - V0) : vOf(0.2);
-        return [Math.max(vOf(0.17), lo), vOf(0.7)];
-      }
-    });
-    if (head && head.coverage > 0.2 && head.strength > 0.5) {
-      lines.head = head;
-      suppress(work, W, H, head.cells, 2);
-    }
+    const pair = traceHeartHead(work, W, H, vOf, uOf);
+    if (pair.heart) lines.heart = pair.heart;
+    if (pair.head) lines.head = pair.head;
+    work.set(pair.work);
 
     const fate = tracePath(work, W, H, {
       axis: "v",
+      reach: 1,
       from: vOf(0.1),
       to: vOf(1.02),
-      band: () => [uOf(0.28), uOf(0.66)]
+      band: () => [uOf(0.3), uOf(0.68)]
     });
-    if (fate && fate.coverage > 0.22 && fate.strength > 0.52) {
+    if (fate && fate.coverage > 0.22 && fate.strength > 0.45) {
       lines.fate = fate;
       suppress(work, W, H, fate.cells, 2);
     }
 
     const sun = tracePath(work, W, H, {
       axis: "v",
+      reach: 1,
       from: vOf(0.08),
       to: vOf(0.8),
       band: () => [uOf(0.62), uOf(0.86)]
@@ -553,8 +584,13 @@ export class PalmScanner {
     const minor = minorLines(work, W, H).map((l) => ({ points: toUV(l.cells, W, H), strength: l.strength }));
 
     const major = {};
+    const runsOff = (cells) => {
+      const last = cells.reduce((a, p) => (p.y > a.y ? p : a));
+      const below = Math.min(H - 1, last.y + 8);
+      return !this.mask[below * W + last.x];
+    };
     Object.entries(lines).forEach(([k, l]) => {
-      major[k] = { points: toUV(l.cells, W, H), strength: l.strength, coverage: l.coverage };
+      major[k] = { points: toUV(l.cells, W, H), strength: l.strength, coverage: l.coverage, toEdge: runsOff(l.cells) };
     });
 
     return {

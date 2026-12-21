@@ -129,7 +129,10 @@ public class MainActivity extends Activity {
 
     @Override
     protected void onPause() {
-        if (web != null) web.onPause();
+        if (web != null) {
+            web.evaluateJavascript("window.onAppPause && window.onAppPause()", null);
+            web.onPause();
+        }
         super.onPause();
     }
 
