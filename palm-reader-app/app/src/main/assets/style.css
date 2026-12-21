@@ -302,6 +302,13 @@ button {
   color: var(--maroon);
   font-size: 14px;
 }
+.reading .warn {
+  padding: 8px 10px;
+  border-radius: 12px;
+  background: #ffe1d6;
+  color: #9a2b12;
+  font-size: 14px;
+}
 .reading .vastu {
   margin-top: 6px;
   padding: 10px 12px;

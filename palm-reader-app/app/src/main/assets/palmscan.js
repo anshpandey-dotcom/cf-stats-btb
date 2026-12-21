@@ -1,0 +1,581 @@
+const U0 = -0.15;
+const U1 = 1.08;
+const V0 = -0.06;
+const V1 = 1.04;
+
+const add = (a, b) => ({ x: a.x + b.x, y: a.y + b.y });
+const sub = (a, b) => ({ x: a.x - b.x, y: a.y - b.y });
+const mul = (a, k) => ({ x: a.x * k, y: a.y * k });
+const lerp = (a, b, t) => ({ x: a.x + (b.x - a.x) * t, y: a.y + (b.y - a.y) * t });
+const dist = (a, b) => Math.hypot(a.x - b.x, a.y - b.y);
+
+export function palmFrame(lm) {
+  const width = sub(lm[17], lm[5]);
+  const topL = lm[5];
+  const topR = lm[17];
+  const botL = add(lm[0], mul(width, -0.4));
+  const botR = add(lm[0], mul(width, 0.55));
+  return (u, v) => lerp(lerp(topL, topR, u), lerp(botL, botR, u), v);
+}
+
+export function palmOutline(lm) {
+  const width = sub(lm[17], lm[5]);
+  return [lm[0], lm[1], lm[2], lm[5], lm[9], lm[13], lm[17], add(lm[0], mul(width, 0.55))];
+}
+
+export function checkFraming(lm, vw, vh) {
+  const pts = palmOutline(lm.map((p) => ({ x: p.x * vw, y: p.y * vh })));
+  const m = 0.02;
+  const inside = pts.every((p) => p.x > vw * m && p.x < vw * (1 - m) && p.y > vh * m && p.y < vh * (1 - m));
+  if (!inside) return "frame";
+  const len = dist(pts[0], pts[4]);
+  if (len < Math.min(vw, vh) * 0.2) return "far";
+  return "ok";
+}
+
+function insidePolygon(p, poly) {
+  let hit = false;
+  for (let i = 0, j = poly.length - 1; i < poly.length; j = i++) {
+    const a = poly[i];
+    const b = poly[j];
+    if (a.y > p.y !== b.y > p.y && p.x < ((b.x - a.x) * (p.y - a.y)) / (b.y - a.y) + a.x) hit = !hit;
+  }
+  return hit;
+}
+
+function gaussianKernel(sigma) {
+  const r = Math.max(1, Math.ceil(sigma * 3));
+  const k = new Float32Array(r * 2 + 1);
+  let s = 0;
+  for (let i = -r; i <= r; i++) {
+    k[i + r] = Math.exp(-(i * i) / (2 * sigma * sigma));
+    s += k[i + r];
+  }
+  for (let i = 0; i < k.length; i++) k[i] /= s;
+  return { k, r };
+}
+
+function blur(src, W, H, sigma) {
+  const { k, r } = gaussianKernel(sigma);
+  const tmp = new Float32Array(W * H);
+  const out = new Float32Array(W * H);
+  for (let y = 0; y < H; y++) {
+    const row = y * W;
+    for (let x = 0; x < W; x++) {
+      let s = 0;
+      for (let i = -r; i <= r; i++) {
+        const xx = x + i < 0 ? 0 : x + i >= W ? W - 1 : x + i;
+        s += src[row + xx] * k[i + r];
+      }
+      tmp[row + x] = s;
+    }
+  }
+  for (let y = 0; y < H; y++) {
+    for (let x = 0; x < W; x++) {
+      let s = 0;
+      for (let i = -r; i <= r; i++) {
+        const yy = y + i < 0 ? 0 : y + i >= H ? H - 1 : y + i;
+        s += tmp[yy * W + x] * k[i + r];
+      }
+      out[y * W + x] = s;
+    }
+  }
+  return out;
+}
+
+function distanceToEdge(mask, W, H) {
+  const d = new Float32Array(W * H);
+  const big = 1e6;
+  for (let i = 0; i < d.length; i++) d[i] = mask[i] ? big : 0;
+  for (let y = 0; y < H; y++) {
+    for (let x = 0; x < W; x++) {
+      const i = y * W + x;
+      if (!d[i]) continue;
+      const up = y > 0 ? d[i - W] : 0;
+      const left = x > 0 ? d[i - 1] : 0;
+      d[i] = Math.min(d[i], up + 1, left + 1);
+    }
+  }
+  for (let y = H - 1; y >= 0; y--) {
+    for (let x = W - 1; x >= 0; x--) {
+      const i = y * W + x;
+      if (!d[i]) continue;
+      const down = y < H - 1 ? d[i + W] : 0;
+      const right = x < W - 1 ? d[i + 1] : 0;
+      d[i] = Math.min(d[i], down + 1, right + 1);
+    }
+  }
+  return d;
+}
+
+function percentile(values, p) {
+  if (!values.length) return 1;
+  const sorted = Float32Array.from(values).sort();
+  return sorted[Math.min(sorted.length - 1, Math.floor(sorted.length * p))];
+}
+
+function extend(values, mask, W, H, passes) {
+  const out = values.slice();
+  let known = mask.slice();
+  for (let k = 0; k < passes; k++) {
+    const next = known.slice();
+    for (let y = 0; y < H; y++) {
+      for (let x = 0; x < W; x++) {
+        const i = y * W + x;
+        if (known[i]) continue;
+        let s = 0;
+        let c = 0;
+        if (x > 0 && known[i - 1]) { s += out[i - 1]; c++; }
+        if (x < W - 1 && known[i + 1]) { s += out[i + 1]; c++; }
+        if (y > 0 && known[i - W]) { s += out[i - W]; c++; }
+        if (y < H - 1 && known[i + W]) { s += out[i + W]; c++; }
+        if (c) {
+          out[i] = s / c;
+          next[i] = 1;
+        }
+      }
+    }
+    known = next;
+  }
+  return out;
+}
+
+export function ridgeMap(gray, mask, W, H) {
+  const logged = new Float32Array(W * H);
+  for (let i = 0; i < logged.length; i++) logged[i] = Math.log(gray[i] + 10) * 40;
+  const filled = extend(logged, mask, W, H, 14);
+  const bg = blur(filled, W, H, 8);
+  const local = blur(Float32Array.from(mask), W, H, 8);
+  let varSum = 0;
+  let n = 0;
+  for (let i = 0; i < filled.length; i++) {
+    if (!mask[i] || local[i] < 0.9) continue;
+    const d = filled[i] - bg[i];
+    varSum += d * d;
+    n++;
+  }
+  const sd = Math.sqrt(varSum / Math.max(1, n)) + 0.5;
+  const norm = new Float32Array(W * H);
+  for (let i = 0; i < norm.length; i++) norm[i] = filled[i] / sd;
+
+  const resp = new Float32Array(W * H);
+  [1.6, 2.3, 3.2].forEach((sigma) => {
+    const g = blur(norm, W, H, sigma);
+    const s2 = sigma * sigma;
+    for (let y = 1; y < H - 1; y++) {
+      for (let x = 1; x < W - 1; x++) {
+        const i = y * W + x;
+        const dxx = g[i + 1] - 2 * g[i] + g[i - 1];
+        const dyy = g[i + W] - 2 * g[i] + g[i - W];
+        const dxy = (g[i + W + 1] - g[i + W - 1] - g[i - W + 1] + g[i - W - 1]) / 4;
+        const half = (dxx + dyy) / 2;
+        const root = Math.sqrt(((dxx - dyy) * (dxx - dyy)) / 4 + dxy * dxy);
+        const l1 = half + root;
+        const l2 = half - root;
+        if (l1 <= 0) continue;
+        const gx = (g[i + 1] - g[i - 1]) / 2;
+        const gy = (g[i + W] - g[i - W]) / 2;
+        const edge = Math.hypot(gx, gy) / (sigma * l1);
+        const rb = Math.abs(l2) / l1;
+        const r = s2 * l1 * Math.exp(-(rb * rb) / 0.5) * Math.exp(-(edge * edge) / 0.25);
+        if (r > resp[i]) resp[i] = r;
+      }
+    }
+  });
+
+  const edge = distanceToEdge(mask, W, H);
+  const inside = [];
+  for (let i = 0; i < resp.length; i++) {
+    const w = Math.max(0, Math.min(1, (edge[i] - 3) / 5));
+    resp[i] *= w;
+    if (w > 0) inside.push(resp[i]);
+  }
+  const top = Math.max(0.75, percentile(inside, 0.985));
+  for (let i = 0; i < resp.length; i++) resp[i] = Math.min(1, resp[i] / top);
+  return resp;
+}
+
+function tracePath(R, W, H, opts) {
+  const { axis, from, to, band } = opts;
+  const along = axis === "u" ? W : H;
+  const across = axis === "u" ? H : W;
+  const a0 = Math.max(0, Math.round(from * (along - 1)));
+  const a1 = Math.min(along - 1, Math.round(to * (along - 1)));
+  const n = a1 - a0 + 1;
+  if (n < 5) return null;
+  const score = new Float32Array(n * across).fill(-1e9);
+  const back = new Int16Array(n * across).fill(-1);
+  const at = (a, c) => (axis === "u" ? R[c * W + a] : R[a * W + c]);
+  const limits = [];
+  for (let k = 0; k < n; k++) {
+    const [lo, hi] = band(k / (n - 1), a0 + k);
+    limits.push([Math.max(0, Math.round(lo * (across - 1))), Math.min(across - 1, Math.round(hi * (across - 1)))]);
+  }
+  for (let c = limits[0][0]; c <= limits[0][1]; c++) score[c] = at(a0, c);
+  for (let k = 1; k < n; k++) {
+    const [lo, hi] = limits[k];
+    for (let c = lo; c <= hi; c++) {
+      let best = -1e9;
+      let arg = -1;
+      for (let d = -2; d <= 2; d++) {
+        const pc = c + d;
+        if (pc < 0 || pc >= across) continue;
+        const s = score[(k - 1) * across + pc] - Math.abs(d) * 0.12 - (Math.abs(d) > 1 ? 0.15 : 0);
+        if (s > best) {
+          best = s;
+          arg = pc;
+        }
+      }
+      if (arg < 0 || best < -1e8) continue;
+      score[k * across + c] = best + at(a0 + k, c);
+      back[k * across + c] = arg;
+    }
+  }
+  let end = -1;
+  let bestEnd = -1e9;
+  for (let c = 0; c < across; c++) {
+    if (score[(n - 1) * across + c] > bestEnd) {
+      bestEnd = score[(n - 1) * across + c];
+      end = c;
+    }
+  }
+  if (end < 0) return null;
+  const cells = new Array(n);
+  let c = end;
+  for (let k = n - 1; k >= 0; k--) {
+    cells[k] = axis === "u" ? { x: a0 + k, y: c } : { x: c, y: a0 + k };
+    c = back[k * across + c];
+    if (c < 0 && k > 0) return null;
+  }
+  return trimPath(cells, R, W);
+}
+
+function trimPath(cells, R, W) {
+  const vals = cells.map((p) => R[p.y * W + p.x]);
+  const win = 4;
+  const smooth = vals.map((_, i) => {
+    let s = 0;
+    let c = 0;
+    for (let j = i - win; j <= i + win; j++) {
+      if (j < 0 || j >= vals.length) continue;
+      s += vals[j];
+      c++;
+    }
+    return s / c;
+  });
+  const thr = 0.25;
+  let bestStart = -1;
+  let bestEnd = -1;
+  let start = -1;
+  let gap = 0;
+  for (let i = 0; i <= smooth.length; i++) {
+    const on = i < smooth.length && smooth[i] >= thr;
+    if (on) {
+      if (start < 0) start = i;
+      gap = 0;
+    } else if (start >= 0) {
+      gap++;
+      if (gap > 6 || i === smooth.length) {
+        const e = i - gap;
+        if (e - start > bestEnd - bestStart) {
+          bestStart = start;
+          bestEnd = e;
+        }
+        start = -1;
+        gap = 0;
+      }
+    }
+  }
+  if (bestStart < 0) return null;
+  const seg = cells.slice(bestStart, bestEnd + 1);
+  const strength = vals.slice(bestStart, bestEnd + 1).reduce((a, b) => a + b, 0) / seg.length;
+  return { cells: seg, strength, coverage: seg.length / cells.length };
+}
+
+function suppress(R, W, H, cells, radius) {
+  cells.forEach((p) => {
+    for (let dy = -radius; dy <= radius; dy++) {
+      for (let dx = -radius; dx <= radius; dx++) {
+        const x = p.x + dx;
+        const y = p.y + dy;
+        if (x >= 0 && y >= 0 && x < W && y < H) R[y * W + x] = 0;
+      }
+    }
+  });
+}
+
+function thin(bin, W, H) {
+  let changed = true;
+  const idx = (x, y) => y * W + x;
+  while (changed) {
+    changed = false;
+    for (let pass = 0; pass < 2; pass++) {
+      const remove = [];
+      for (let y = 1; y < H - 1; y++) {
+        for (let x = 1; x < W - 1; x++) {
+          if (!bin[idx(x, y)]) continue;
+          const p = [
+            bin[idx(x, y - 1)], bin[idx(x + 1, y - 1)], bin[idx(x + 1, y)], bin[idx(x + 1, y + 1)],
+            bin[idx(x, y + 1)], bin[idx(x - 1, y + 1)], bin[idx(x - 1, y)], bin[idx(x - 1, y - 1)]
+          ];
+          const b = p.reduce((a, v) => a + v, 0);
+          if (b < 2 || b > 6) continue;
+          let a = 0;
+          for (let i = 0; i < 8; i++) if (!p[i] && p[(i + 1) % 8]) a++;
+          if (a !== 1) continue;
+          if (pass === 0 && (p[0] * p[2] * p[4] || p[2] * p[4] * p[6])) continue;
+          if (pass === 1 && (p[0] * p[2] * p[6] || p[0] * p[4] * p[6])) continue;
+          remove.push(idx(x, y));
+        }
+      }
+      remove.forEach((i) => (bin[i] = 0));
+      if (remove.length) changed = true;
+    }
+  }
+  return bin;
+}
+
+function minorLines(R, W, H) {
+  const bin = new Uint8Array(W * H);
+  for (let i = 0; i < R.length; i++) bin[i] = R[i] > 0.38 ? 1 : 0;
+  thin(bin, W, H);
+  const seen = new Uint8Array(W * H);
+  const nbrs = (x, y) => {
+    const out = [];
+    for (let dy = -1; dy <= 1; dy++) {
+      for (let dx = -1; dx <= 1; dx++) {
+        if (!dx && !dy) continue;
+        const xx = x + dx;
+        const yy = y + dy;
+        if (xx >= 0 && yy >= 0 && xx < W && yy < H && bin[yy * W + xx]) out.push({ x: xx, y: yy });
+      }
+    }
+    return out;
+  };
+  const lines = [];
+  const walk = (sx, sy) => {
+    const cells = [];
+    let cur = { x: sx, y: sy };
+    while (cur) {
+      seen[cur.y * W + cur.x] = 1;
+      cells.push(cur);
+      cur = nbrs(cur.x, cur.y).find((n) => !seen[n.y * W + n.x]);
+    }
+    return cells;
+  };
+  for (let pass = 0; pass < 2; pass++) {
+    for (let y = 0; y < H; y++) {
+      for (let x = 0; x < W; x++) {
+        const i = y * W + x;
+        if (!bin[i] || seen[i]) continue;
+        if (pass === 0 && nbrs(x, y).length !== 1) continue;
+        const cells = walk(x, y);
+        if (cells.length < 10) continue;
+        const strength = cells.reduce((a, p) => a + R[p.y * W + p.x], 0) / cells.length;
+        if (strength > 0.5) lines.push({ cells, strength });
+      }
+    }
+  }
+  return lines.sort((a, b) => b.cells.length * b.strength - a.cells.length * a.strength).slice(0, 12);
+}
+
+function toUV(cells, W, H) {
+  const pts = cells.map((p) => ({ u: U0 + ((U1 - U0) * p.x) / (W - 1), v: V0 + ((V1 - V0) * p.y) / (H - 1) }));
+  const win = 5;
+  const smooth = pts.map((_, i) => {
+    let su = 0;
+    let sv = 0;
+    let c = 0;
+    for (let j = i - win; j <= i + win; j++) {
+      if (j < 0 || j >= pts.length) continue;
+      su += pts[j].u;
+      sv += pts[j].v;
+      c++;
+    }
+    return { u: su / c, v: sv / c };
+  });
+  const step = Math.max(1, Math.floor(smooth.length / 18));
+  const out = smooth.filter((_, i) => i % step === 0);
+  if (out[out.length - 1] !== smooth[smooth.length - 1]) out.push(smooth[smooth.length - 1]);
+  return out;
+}
+
+export class PalmScanner {
+  constructor() {
+    this.canvas = document.createElement("canvas");
+    this.ctx = this.canvas.getContext("2d", { willReadFrequently: true });
+    this.reset();
+  }
+
+  reset() {
+    this.sum = null;
+    this.count = 0;
+    this.brightness = 0;
+  }
+
+  addFrame(video, landmarks) {
+    const vw = video.videoWidth || video.naturalWidth;
+    const vh = video.videoHeight || video.naturalHeight;
+    const lm = landmarks.map((p) => ({ x: p.x * vw, y: p.y * vh }));
+    if (!this.sum) this.setup(lm);
+    const P = palmFrame(lm);
+    const corners = [P(U0, V0), P(U1, V0), P(U0, V1), P(U1, V1)];
+    const x0 = Math.max(0, Math.floor(Math.min(...corners.map((c) => c.x))) - 2);
+    const y0 = Math.max(0, Math.floor(Math.min(...corners.map((c) => c.y))) - 2);
+    const x1 = Math.min(vw, Math.ceil(Math.max(...corners.map((c) => c.x))) + 2);
+    const y1 = Math.min(vh, Math.ceil(Math.max(...corners.map((c) => c.y))) + 2);
+    const bw = Math.max(1, x1 - x0);
+    const bh = Math.max(1, y1 - y0);
+    if (this.canvas.width !== bw || this.canvas.height !== bh) {
+      this.canvas.width = bw;
+      this.canvas.height = bh;
+    }
+    this.ctx.drawImage(video, x0, y0, bw, bh, 0, 0, bw, bh);
+    const data = this.ctx.getImageData(0, 0, bw, bh).data;
+    const { W, H } = this;
+    const poly = palmOutline(lm);
+    let lit = 0;
+    let litCount = 0;
+    for (let y = 0; y < H; y++) {
+      const v = V0 + ((V1 - V0) * y) / (H - 1);
+      for (let x = 0; x < W; x++) {
+        const u = U0 + ((U1 - U0) * x) / (W - 1);
+        const p = P(u, v);
+        const g = sample(data, bw, bh, p.x - x0, p.y - y0);
+        const i = y * W + x;
+        this.sum[i] += g;
+        if (this.count === 0) this.mask[i] = p.x > 2 && p.y > 2 && p.x < vw - 3 && p.y < vh - 3 && insidePolygon(p, poly) ? 1 : 0;
+        if (this.mask[i]) {
+          lit += g;
+          litCount++;
+        }
+      }
+    }
+    this.count++;
+    this.brightness = litCount ? lit / litCount : 0;
+  }
+
+  setup(lm) {
+    const w = dist(lm[5], lm[17]);
+    const len = dist(lm[0], lm[9]);
+    this.W = Math.max(120, Math.min(180, Math.round((w * (U1 - U0)) / 1.6)));
+    this.H = Math.max(110, Math.min(320, Math.round((this.W * len * (V1 - V0)) / (w * (U1 - U0)))));
+    this.sum = new Float32Array(this.W * this.H);
+    this.mask = new Uint8Array(this.W * this.H);
+  }
+
+  creasePoints(limit = 900) {
+    if (!this.count) return [];
+    const { W, H } = this;
+    const gray = this.sum.map((s) => s / this.count);
+    const R = ridgeMap(gray, this.mask, W, H);
+    const pts = [];
+    for (let y = 0; y < H; y += 2) {
+      for (let x = 0; x < W; x += 2) {
+        if (R[y * W + x] > 0.45) pts.push({ u: U0 + ((U1 - U0) * x) / (W - 1), v: V0 + ((V1 - V0) * y) / (H - 1), s: R[y * W + x] });
+      }
+    }
+    return pts.sort((a, b) => b.s - a.s).slice(0, limit);
+  }
+
+  analyze() {
+    if (!this.count) return null;
+    const { W, H } = this;
+    const gray = this.sum.map((s) => s / this.count);
+    const R = ridgeMap(gray, this.mask, W, H);
+    const work = R.slice();
+    const uOf = (t) => (t - U0) / (U1 - U0);
+    const vOf = (t) => (t - V0) / (V1 - V0);
+    const lines = {};
+
+    const heart = tracePath(work, W, H, {
+      axis: "u",
+      from: uOf(0.08),
+      to: uOf(1.06),
+      band: () => [vOf(0.06), vOf(0.4)]
+    });
+    const heartRow = new Map();
+    if (heart && heart.coverage > 0.2 && heart.strength > 0.5) {
+      heart.cells.forEach((p) => heartRow.set(p.x, p.y));
+      lines.heart = heart;
+      suppress(work, W, H, heart.cells, 2);
+    }
+
+    const life = tracePath(work, W, H, {
+      axis: "v",
+      from: vOf(0.24),
+      to: vOf(1.02),
+      band: (t) => [uOf(-0.12 + 0.2 * t), uOf(0.25 + 0.3 * t)]
+    });
+    if (life && life.coverage > 0.2 && life.strength > 0.5) {
+      lines.life = life;
+      suppress(work, W, H, life.cells, 2);
+    }
+
+    const head = tracePath(work, W, H, {
+      axis: "u",
+      from: uOf(-0.06),
+      to: uOf(0.96),
+      band: (t, x) => {
+        const hr = heartRow.get(x);
+        const lo = hr !== undefined ? hr / (H - 1) + 0.07 / (V1 - V0) : vOf(0.2);
+        return [Math.max(vOf(0.17), lo), vOf(0.7)];
+      }
+    });
+    if (head && head.coverage > 0.2 && head.strength > 0.5) {
+      lines.head = head;
+      suppress(work, W, H, head.cells, 2);
+    }
+
+    const fate = tracePath(work, W, H, {
+      axis: "v",
+      from: vOf(0.1),
+      to: vOf(1.02),
+      band: () => [uOf(0.28), uOf(0.66)]
+    });
+    if (fate && fate.coverage > 0.22 && fate.strength > 0.52) {
+      lines.fate = fate;
+      suppress(work, W, H, fate.cells, 2);
+    }
+
+    const sun = tracePath(work, W, H, {
+      axis: "v",
+      from: vOf(0.08),
+      to: vOf(0.8),
+      band: () => [uOf(0.62), uOf(0.86)]
+    });
+    if (sun && sun.coverage > 0.25 && sun.strength > 0.56) {
+      lines.sun = sun;
+      suppress(work, W, H, sun.cells, 2);
+    }
+
+    Object.values(lines).forEach((l) => suppress(work, W, H, l.cells, 3));
+    const minor = minorLines(work, W, H).map((l) => ({ points: toUV(l.cells, W, H), strength: l.strength }));
+
+    const major = {};
+    Object.entries(lines).forEach(([k, l]) => {
+      major[k] = { points: toUV(l.cells, W, H), strength: l.strength, coverage: l.coverage };
+    });
+
+    return {
+      lines: major,
+      minor,
+      brightness: this.brightness,
+      frames: this.count
+    };
+  }
+}
+
+function sample(data, w, h, x, y) {
+  if (x < 0 || y < 0 || x >= w - 1 || y >= h - 1) return 0;
+  const x0 = x | 0;
+  const y0 = y | 0;
+  const fx = x - x0;
+  const fy = y - y0;
+  const i = (y0 * w + x0) * 4;
+  const j = i + w * 4;
+  const lum = (k) => data[k] * 0.3 + data[k + 1] * 0.59 + data[k + 2] * 0.11;
+  const top = lum(i) * (1 - fx) + lum(i + 4) * fx;
+  const bot = lum(j) * (1 - fx) + lum(j + 4) * fx;
+  return top * (1 - fy) + bot * fy;
+}
