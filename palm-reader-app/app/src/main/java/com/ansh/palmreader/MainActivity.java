@@ -28,6 +28,8 @@ import androidx.webkit.WebViewAssetLoader;
 import java.io.IOException;
 import java.io.InputStream;
 import java.io.OutputStream;
+import java.util.HashMap;
+import java.util.Map;
 
 public class MainActivity extends Activity {
 
@@ -147,7 +149,11 @@ public class MainActivity extends Activity {
         public WebResourceResponse handle(String path) {
             try {
                 InputStream in = getAssets().open(path);
-                return new WebResourceResponse(mimeOf(path), null, in);
+                Map<String, String> headers = new HashMap<>();
+                headers.put("Cross-Origin-Opener-Policy", "same-origin");
+                headers.put("Cross-Origin-Embedder-Policy", "require-corp");
+                headers.put("Cross-Origin-Resource-Policy", "same-origin");
+                return new WebResourceResponse(mimeOf(path), null, 200, "OK", headers, in);
             } catch (IOException e) {
                 return new WebResourceResponse("text/plain", null, 404, "Not Found", null, null);
             }
@@ -155,7 +161,7 @@ public class MainActivity extends Activity {
 
         private String mimeOf(String path) {
             if (path.endsWith(".html")) return "text/html";
-            if (path.endsWith(".js")) return "text/javascript";
+            if (path.endsWith(".js") || path.endsWith(".mjs")) return "text/javascript";
             if (path.endsWith(".css")) return "text/css";
             if (path.endsWith(".wasm")) return "application/wasm";
             if (path.endsWith(".ttf")) return "font/ttf";

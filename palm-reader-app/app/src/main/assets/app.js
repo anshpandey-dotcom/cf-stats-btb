@@ -1,5 +1,6 @@
 import { FilesetResolver, HandLandmarker } from "./lib/vision_bundle.js";
 import { PalmScanner, palmFrame, palmOutline, checkFraming } from "./palmscan.js";
+import { PalmNet } from "./palmnet.js";
 
 const $ = (id) => document.getElementById(id);
 const video = $("video");
@@ -21,6 +22,8 @@ const LINE_STYLE = {
 
 const SCAN_MS = 4200;
 const SAMPLE_EVERY = 280;
+const NET_AT = [0.1, 0.45, 0.8];
+const PROFILE_KEY = "palm.profiles.v1";
 
 const scanner = new PalmScanner();
 
@@ -33,6 +36,14 @@ const state = {
   lightAt: 0,
   darkSince: 0,
   landmarker: null,
+  net: null,
+  netJobs: [],
+  netBusy: false,
+  finishing: false,
+  elementKey: "",
+  sig: null,
+  sigFrames: 0,
+  filters: null,
   mode: "scan",
   raw: null,
   smooth: null,
@@ -143,6 +154,7 @@ function stopCamera() {
   $("flashBtn").classList.remove("on");
   if (state.scanning) {
     state.scanning = false;
+    state.finishing = false;
     state.creases = [];
     shutter.classList.remove("busy");
   }
@@ -201,15 +213,44 @@ function toScreen(points) {
   });
 }
 
-function smoothPoints(points) {
-  if (!state.smooth || state.smooth.length !== points.length) {
-    state.smooth = points.map((p) => ({ ...p }));
-    return state.smooth;
+class OneEuro {
+  constructor(minCutoff, beta) {
+    this.minCutoff = minCutoff;
+    this.beta = beta;
+    this.x = null;
+    this.dx = 0;
+    this.t = 0;
   }
-  const a = 0.5;
-  state.smooth = state.smooth.map((s, i) => ({
-    x: s.x + (points[i].x - s.x) * a,
-    y: s.y + (points[i].y - s.y) * a
+
+  alpha(cutoff, dt) {
+    const r = 2 * Math.PI * cutoff * dt;
+    return r / (r + 1);
+  }
+
+  filter(value, t) {
+    if (this.x === null) {
+      this.x = value;
+      this.t = t;
+      return value;
+    }
+    const dt = Math.max(1e-3, (t - this.t) / 1000);
+    this.t = t;
+    const d = (value - this.x) / dt;
+    this.dx += (d - this.dx) * this.alpha(1, dt);
+    const cutoff = this.minCutoff + this.beta * Math.abs(this.dx);
+    this.x += (value - this.x) * this.alpha(cutoff, dt);
+    return this.x;
+  }
+}
+
+function smoothPoints(points) {
+  const now = performance.now();
+  if (!state.smooth || !state.filters || state.filters.length !== points.length) {
+    state.filters = points.map(() => [new OneEuro(1.2, 0.012), new OneEuro(1.2, 0.012)]);
+  }
+  state.smooth = points.map((p, i) => ({
+    x: state.filters[i][0].filter(p.x, now),
+    y: state.filters[i][1].filter(p.y, now)
   }));
   return state.smooth;
 }
@@ -321,7 +362,7 @@ function drawSkeleton(lm, alpha) {
 function drawResult(lm, now) {
   const P = palmFrame(lm);
   const palmSize = dist(lm[0], lm[9]);
-  const thick = Math.max(2, palmSize * 0.016);
+  const thick = Math.max(1.6, palmSize * 0.011);
   const progress = Math.min(1, (now - state.resultAt) / 1400);
   const map = (pts) => pts.map((p) => P(p.u, p.v));
 
@@ -330,11 +371,13 @@ function drawResult(lm, now) {
   ctx.lineJoin = "round";
 
   state.result.minor.forEach((m) => {
-    ctx.strokeStyle = `rgba(255,248,236,${0.35 + m.strength * 0.4})`;
-    ctx.lineWidth = Math.max(1, thick * 0.45);
-    ctx.shadowColor = "#fff";
-    ctx.shadowBlur = 6;
-    strokeCurve(map(m.points), progress);
+    const pts = map(m.points);
+    ctx.strokeStyle = "rgba(40,16,6,0.45)";
+    ctx.lineWidth = Math.max(1, thick * 0.55) + 1.5;
+    strokeCurve(pts, progress);
+    ctx.strokeStyle = `rgba(255,250,240,${0.6 + Math.min(1, m.strength) * 0.35})`;
+    ctx.lineWidth = Math.max(1, thick * 0.55);
+    strokeCurve(pts, progress);
   });
 
   const entries = Object.entries(state.result.lines);
@@ -343,25 +386,19 @@ function drawResult(lm, now) {
     const pts = map(line.points);
     const local = Math.max(0, Math.min(1, progress * 1.5 - idx * 0.12));
     if (local <= 0) return;
-    const w = thick * (0.7 + Math.min(1, line.strength) * 0.6);
-    ctx.shadowColor = style.color;
-    ctx.shadowBlur = 14;
+    const w = thick * (0.85 + Math.min(1, line.strength) * 0.4);
+    ctx.strokeStyle = "rgba(40,16,6,0.55)";
+    ctx.lineWidth = w + 2;
+    strokeCurve(pts, local);
     ctx.strokeStyle = style.color;
     ctx.lineWidth = w;
     strokeCurve(pts, local);
-    ctx.shadowBlur = 0;
-    ctx.strokeStyle = "rgba(255,255,255,0.85)";
-    ctx.lineWidth = w * 0.35;
-    strokeCurve(pts, local);
     if (local >= 1) {
-      const spark = catmull(pts, (now / 1600 + idx * 0.21) % 1);
-      ctx.fillStyle = "#fff";
-      ctx.shadowColor = style.color;
-      ctx.shadowBlur = 16;
+      const spark = catmull(pts, (now / 2400 + idx * 0.21) % 1);
+      ctx.fillStyle = "rgba(255,255,255,0.9)";
       ctx.beginPath();
-      ctx.arc(spark.x, spark.y, w * 0.8, 0, Math.PI * 2);
+      ctx.arc(spark.x, spark.y, w * 0.6, 0, Math.PI * 2);
       ctx.fill();
-      ctx.shadowBlur = 0;
     }
   });
 
@@ -419,6 +456,7 @@ function drawScan(lm, now) {
   ctx.fillRect(x0, y - 1.5, x1 - x0, 3);
   ctx.restore();
 
+  if (state.finishing) return;
   const phase = t < 0.35 ? "हथेली पढ़ी जा रही है" : t < 0.75 ? "रेखाएँ खोजी जा रही हैं" : "विश्लेषण हो रहा है";
   setStatus(`${phase}… ${Math.round(t * 100)}%`);
 }
@@ -429,15 +467,27 @@ function scanTick(now) {
     const fit = checkFraming(state.raw, video.videoWidth, video.videoHeight);
     if (fit === "ok") {
       scanner.addFrame(video, state.raw);
+      addSignature(state.raw);
       state.lastSample = now;
     }
   }
   const t = (now - state.scanStart) / SCAN_MS;
+  const due = NET_AT[state.netJobs.length];
+  if (state.net && !state.netBusy && due !== undefined && t >= due && scanner.count > 0 && state.raw) {
+    const shot = state.net.capture(video, state.raw);
+    state.netBusy = true;
+    const job = state.net
+      .infer(shot)
+      .then((out) => scanner.addNetFrame(out))
+      .catch(() => {})
+      .finally(() => (state.netBusy = false));
+    state.netJobs.push(job);
+  }
   if (scanner.count >= 3 && ((t > 0.5 && state.previewAt === 0) || (t > 0.8 && state.previewAt === 1))) {
     state.creases = scanner.creasePoints();
     state.previewAt++;
   }
-  if (t >= 1) finishScan();
+  if (t >= 1 && !state.finishing) finishScan();
 }
 
 function frame(now) {
@@ -484,11 +534,14 @@ function frame(now) {
 
   guide.classList.toggle("hidden", !!state.raw);
 
-  if (state.scanning && !state.raw && state.lostAt && now - state.lostAt > 900) {
+  if (state.scanning && !state.finishing && !state.raw && state.lostAt && now - state.lostAt > 900) {
     abortScan("हाथ फ्रेम से हट गया — फिर से स्कैन करें");
   }
 
+  if (state.finishing) setStatus("बारीकी से विश्लेषण हो रहा है…");
+
   if (!state.raw) {
+    if (state.finishing) return;
     setStatus(state.result ? "हथेली फिर से दिखाएँ" : "हथेली कैमरे के सामने रखें");
     return;
   }
@@ -498,7 +551,8 @@ function frame(now) {
   if (state.scanning) {
     drawSkeleton(lm, 0.5);
     drawScan(lm, now);
-    scanTick(now);
+    if (state.finishing) setStatus("बारीकी से विश्लेषण हो रहा है…");
+    else scanTick(now);
     return;
   }
 
@@ -533,6 +587,10 @@ function startScan() {
     delay = 800;
   }
   scanner.reset();
+  state.netJobs = [];
+  state.finishing = false;
+  state.sig = null;
+  state.sigFrames = 0;
   state.result = null;
   state.reading = null;
   state.creases = [];
@@ -547,19 +605,30 @@ function startScan() {
 
 function abortScan(message) {
   state.scanning = false;
+  state.finishing = false;
   state.creases = [];
   shutter.classList.remove("busy");
   toast(message, 2400);
 }
 
-function finishScan() {
-  state.scanning = false;
-  shutter.classList.remove("busy");
+async function finishScan() {
   if (scanner.count < 4) {
     abortScan("हाथ स्थिर नहीं रहा — फिर से स्कैन करें");
     return;
   }
-  const result = scanner.analyze();
+  state.finishing = true;
+  const wait = new Promise((resolve) => setTimeout(resolve, 15000));
+  await Promise.race([Promise.all(state.netJobs), wait]);
+  await new Promise((resolve) => setTimeout(resolve, 30));
+  if (!state.scanning) return;
+  const profile = findProfile();
+  const px = state.raw.map((q) => ({ x: q.x * video.videoWidth, y: q.y * video.videoHeight }));
+  state.elementKey = (profile && profile.element) || handElement(px);
+  const result = scanner.analyze(profile && profile.maps, profile ? Math.min(profile.count, 4) : 0);
+  saveProfile(profile, result.maps);
+  state.scanning = false;
+  state.finishing = false;
+  shutter.classList.remove("busy");
   state.creases = [];
   state.result = result;
   state.resultAt = performance.now();
@@ -569,6 +638,102 @@ function finishScan() {
   setTimeout(openSheet, 1500);
   setMode("photo");
   if (result.brightness < 70) toast("रोशनी कम है — फ़्लैश चालू करके फिर स्कैन करें", 2600);
+  else if (profile) toast("आपकी पिछली स्कैन से मिलाकर स्थिर परिणाम ✓", 2200);
+}
+
+const SIG_PAIRS = [[0, 5], [0, 9], [0, 13], [0, 17], [1, 5], [2, 5], [5, 9], [9, 13], [13, 17], [5, 6], [9, 10], [13, 14], [17, 18]];
+
+function addSignature(raw) {
+  const vw = video.videoWidth;
+  const vh = video.videoHeight;
+  const p = raw.map((q) => ({ x: q.x * vw, y: q.y * vh }));
+  const base = dist(p[5], p[17]) || 1;
+  const values = SIG_PAIRS.map(([a, b]) => dist(p[a], p[b]) / base);
+  const cross = (p[5].x - p[0].x) * (p[17].y - p[0].y) - (p[5].y - p[0].y) * (p[17].x - p[0].x);
+  const side = (cross > 0) !== (state.facing === "user") ? 1 : -1;
+  if (!state.sig) state.sig = { side, values: values.map(() => 0) };
+  state.sig.values = state.sig.values.map((v, i) => v + values[i]);
+  state.sigFrames++;
+}
+
+function currentSignature() {
+  if (!state.sig || !state.sigFrames) return null;
+  return { side: state.sig.side, values: state.sig.values.map((v) => v / state.sigFrames) };
+}
+
+function toB64(bytes) {
+  let s = "";
+  for (let i = 0; i < bytes.length; i += 0x8000) s += String.fromCharCode.apply(null, bytes.subarray(i, i + 0x8000));
+  return btoa(s);
+}
+
+function fromB64(text) {
+  const s = atob(text);
+  const out = new Uint8Array(s.length);
+  for (let i = 0; i < s.length; i++) out[i] = s.charCodeAt(i);
+  return out;
+}
+
+function packMaps(maps) {
+  const q = (arr) => toB64(Uint8Array.from(arr, (v) => Math.round(Math.max(0, Math.min(1, v)) * 255)));
+  return { W: maps.W, H: maps.H, R: q(maps.R), mask: toB64(maps.mask), net: maps.net ? q(maps.net) : null };
+}
+
+function unpackMaps(packed) {
+  const f = (text) => Float32Array.from(fromB64(text), (v) => v / 255);
+  return { W: packed.W, H: packed.H, R: f(packed.R), mask: fromB64(packed.mask), net: packed.net ? f(packed.net) : null };
+}
+
+function loadProfiles() {
+  try {
+    return JSON.parse(localStorage.getItem(PROFILE_KEY)) || [];
+  } catch (err) {
+    return [];
+  }
+}
+
+function sigDistance(a, b) {
+  if (a.side !== b.side || a.values.length !== b.values.length) return Infinity;
+  return a.values.reduce((sum, v, i) => sum + Math.abs(v - b.values[i]) / Math.max(0.05, b.values[i]), 0) / a.values.length;
+}
+
+function findProfile() {
+  const sig = currentSignature();
+  if (!sig) return null;
+  let best = null;
+  let bestD = 0.075;
+  loadProfiles().forEach((p) => {
+    const d = sigDistance(sig, p.sig);
+    if (d < bestD) {
+      bestD = d;
+      best = p;
+    }
+  });
+  if (!best) return null;
+  try {
+    return { ...best, maps: unpackMaps(best.maps) };
+  } catch (err) {
+    return null;
+  }
+}
+
+function saveProfile(profile, maps) {
+  const sig = currentSignature();
+  if (!sig || !maps) return;
+  const list = loadProfiles().filter((p) => !profile || p.id !== profile.id);
+  const count = profile ? profile.count + 1 : 1;
+  const mixed = profile
+    ? { side: sig.side, values: sig.values.map((v, i) => (profile.sig.values[i] * Math.min(profile.count, 4) + v) / (Math.min(profile.count, 4) + 1)) }
+    : sig;
+  list.unshift({ id: profile ? profile.id : `h${Date.now()}`, sig: mixed, element: state.elementKey, count, at: Date.now(), maps: packMaps(maps) });
+  for (let keep = Math.min(list.length, 6); keep > 0; keep--) {
+    try {
+      localStorage.setItem(PROFILE_KEY, JSON.stringify(list.slice(0, keep)));
+      return;
+    } catch (err) {
+      continue;
+    }
+  }
 }
 
 const ELEMENTS = {
@@ -612,7 +777,7 @@ function handElement(lm) {
   const finger = (dist(lm[9], lm[10]) + dist(lm[10], lm[11]) + dist(lm[11], lm[12])) / palmLen;
   const square = wide > 0.78;
   const longFingers = finger > 0.98;
-  return ELEMENTS[square ? (longFingers ? "air" : "earth") : longFingers ? "water" : "fire"];
+  return square ? (longFingers ? "air" : "earth") : longFingers ? "water" : "fire";
 }
 
 function extent(points, key) {
@@ -622,7 +787,7 @@ function extent(points, key) {
 
 function buildReading(result, rawLm) {
   const L = result.lines;
-  const el = handElement(rawLm);
+  const el = ELEMENTS[state.elementKey || handElement(rawLm)];
   const rows = [];
   const remedies = [];
   const sunRemedy = "पूर्व दिशा की खिड़की खुली रखें और सुबह सूर्य को जल अर्पित करें।";
@@ -699,7 +864,6 @@ function buildReading(result, rawLm) {
   else if (minorCount > 0) rows.push(["छोटी रेखाएँ", `${minorCount} रेखाएँ — संतुलित और शांत स्वभाव।`]);
 
   const majorCount = Object.keys(L).length;
-  const lifeStrength = L.life ? L.life.strength : 0.4;
   return {
     hand: state.handLabel === "Left" ? "बायाँ हाथ" : "दायाँ हाथ",
     element: el,
@@ -708,7 +872,7 @@ function buildReading(result, rawLm) {
     majorCount,
     minorCount,
     weak: majorCount < 2,
-    number: ((majorCount * 3 + minorCount + Math.round(lifeStrength * 10)) % 9) + 1
+    number: ((majorCount * 3 + Object.keys(ELEMENTS).indexOf(state.elementKey) * 2 + 1) % 9) + 1
   };
 }
 
@@ -921,6 +1085,11 @@ async function main() {
     await loadModel();
   } catch (err) {
     setStatus("मॉडल लोड नहीं हो पाया");
+  }
+  try {
+    state.net = await PalmNet.create(new URL("models/palmlines.onnx", location.href).href);
+  } catch (err) {
+    state.net = null;
   }
 }
 

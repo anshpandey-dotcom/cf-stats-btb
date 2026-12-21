@@ -344,7 +344,7 @@ function thin(bin, W, H) {
 
 function minorLines(R, W, H) {
   const bin = new Uint8Array(W * H);
-  for (let i = 0; i < R.length; i++) bin[i] = R[i] > 0.38 ? 1 : 0;
+  for (let i = 0; i < R.length; i++) bin[i] = R[i] > 0.34 ? 1 : 0;
   thin(bin, W, H);
   const seen = new Uint8Array(W * H);
   const nbrs = (x, y) => {
@@ -377,18 +377,17 @@ function minorLines(R, W, H) {
         if (!bin[i] || seen[i]) continue;
         if (pass === 0 && nbrs(x, y).length !== 1) continue;
         const cells = walk(x, y);
-        if (cells.length < 10) continue;
+        if (cells.length < 6) continue;
         const strength = cells.reduce((a, p) => a + R[p.y * W + p.x], 0) / cells.length;
-        if (strength > 0.5) lines.push({ cells, strength });
+        if (strength > 0.46) lines.push({ cells, strength });
       }
     }
   }
-  return lines.sort((a, b) => b.cells.length * b.strength - a.cells.length * a.strength).slice(0, 12);
+  return lines.sort((a, b) => b.cells.length * b.strength - a.cells.length * a.strength).slice(0, 40);
 }
 
-function toUV(cells, W, H) {
+function toUV(cells, W, H, win = 2) {
   const pts = cells.map((p) => ({ u: U0 + ((U1 - U0) * p.x) / (W - 1), v: V0 + ((V1 - V0) * p.y) / (H - 1) }));
-  const win = 2;
   const smooth = pts.map((_, i) => {
     let su = 0;
     let sv = 0;
@@ -401,7 +400,7 @@ function toUV(cells, W, H) {
     }
     return { u: su / c, v: sv / c };
   });
-  const step = Math.max(1, Math.floor(smooth.length / 36));
+  const step = Math.max(1, Math.floor(smooth.length / 60));
   const out = smooth.filter((_, i) => i % step === 0);
   if (out[out.length - 1] !== smooth[smooth.length - 1]) out.push(smooth[smooth.length - 1]);
   return out;
@@ -452,16 +451,227 @@ function traceHeartHead(R, W, H, vOf, uOf) {
   return { heart: headFirst.b, head: headFirst.a, work: headFirst.work };
 }
 
+const GRID_W = 176;
+const GRID_H = 200;
+
+function normalizeTop(values, floor, q) {
+  const sorted = Array.from(values).filter((v) => v > 0).sort((a, b) => a - b);
+  const top = Math.max(floor, sorted.length ? sorted[Math.floor((sorted.length - 1) * q)] : floor);
+  return values.map((v) => Math.min(1, v / top));
+}
+
+function lineScore(prob, R, W, H) {
+  const sharp = normalizeTop(blur(prob, W, H, 1.1), 0.35, 0.995);
+  const wide = normalizeTop(blur(prob, W, H, 6), 0.12, 0.999);
+  const out = new Float32Array(W * H);
+  for (let i = 0; i < out.length; i++) {
+    out[i] = Math.min(1, 0.55 * sharp[i] + 0.65 * R[i] * Math.min(1, wide[i] * 2.2));
+  }
+  return out;
+}
+
+function runsOff(cells, mask, W, H) {
+  const last = cells.reduce((a, p) => (p.y > a.y ? p : a));
+  const below = Math.min(H - 1, last.y + 8);
+  return !mask[below * W + last.x];
+}
+
+const uOf = (t) => (t - U0) / (U1 - U0);
+const vOf = (t) => (t - V0) / (V1 - V0);
+
+function ridgeMajors(work, W, H) {
+  const lines = {};
+  const life = tracePath(work, W, H, {
+    axis: "v",
+    from: vOf(0.06),
+    to: vOf(1.02),
+    band: (t) => [uOf(-0.15 + 0.25 * t), uOf(0.22 + 0.38 * t)]
+  });
+  if (life && life.coverage > 0.2 && life.strength > 0.5) {
+    lines.life = life;
+    suppress(work, W, H, life.cells, 2);
+  }
+  const pair = traceHeartHead(work, W, H, vOf, uOf);
+  if (pair.heart) lines.heart = pair.heart;
+  if (pair.head) lines.head = pair.head;
+  work.set(pair.work);
+  return lines;
+}
+
+function grow(cells, R, mask, blocked, W, H) {
+  const out = cells.slice();
+  const seen = new Set(out.map((p) => p.y * W + p.x));
+  let tail = [];
+  for (let step = 0; step < 90 && out.length > 6; step++) {
+    const end = out[out.length - 1];
+    const ref = out[out.length - 7];
+    const len = Math.hypot(end.x - ref.x, end.y - ref.y) || 1;
+    const dx = (end.x - ref.x) / len;
+    const dy = (end.y - ref.y) / len;
+    let best = null;
+    let bestScore = -1;
+    for (let oy = -1; oy <= 1; oy++) {
+      for (let ox = -1; ox <= 1; ox++) {
+        if (!ox && !oy) continue;
+        const dot = (ox * dx + oy * dy) / Math.hypot(ox, oy);
+        if (dot < 0.55) continue;
+        const x = end.x + ox;
+        const y = end.y + oy;
+        if (x < 0 || y < 0 || x >= W || y >= H) continue;
+        const i = y * W + x;
+        if (!mask[i] || seen.has(i) || blocked[i]) continue;
+        const score = R[i] + dot * 0.12;
+        if (score > bestScore) {
+          bestScore = score;
+          best = { x, y };
+        }
+      }
+    }
+    if (!best) break;
+    tail.push(R[best.y * W + best.x]);
+    if (tail.length > 5) tail.shift();
+    if (tail.reduce((a, b) => a + b, 0) / tail.length < 0.3) break;
+    out.push(best);
+    seen.add(best.y * W + best.x);
+  }
+  while (out.length > cells.length && R[out[out.length - 1].y * W + out[out.length - 1].x] < 0.3) out.pop();
+  return out;
+}
+
+function growBoth(line, R, mask, blocked, W, H) {
+  const forward = grow(line.cells, R, mask, blocked, W, H);
+  const both = grow(forward.slice().reverse(), R, mask, blocked, W, H).reverse();
+  line.cells = both;
+  return line;
+}
+
+function netMajors(work, net, mask, W, H) {
+  const N = W * H;
+  const plans = [
+    ["life", 2, { axis: "v", from: vOf(-0.05), to: vOf(1.04), band: () => [uOf(-0.15), uOf(0.75)] }],
+    ["heart", 0, { axis: "u", from: uOf(-0.15), to: uOf(1.08), band: () => [vOf(-0.2), vOf(0.5)] }],
+    ["head", 1, { axis: "u", from: uOf(-0.15), to: uOf(1.08), band: () => [vOf(-0.1), vOf(0.8)] }]
+  ];
+  const lines = {};
+  plans.forEach(([key, k, opts]) => {
+    const prob = net.subarray(k * N, (k + 1) * N);
+    let mass = 0;
+    for (let i = 0; i < N; i++) mass += prob[i];
+    if (mass < 25) return;
+    const S = lineScore(prob, work, W, H);
+    const line = tracePath(S, W, H, opts);
+    if (!line || line.cells.length < 12 || line.strength < 0.42) return;
+    line.strength = line.cells.reduce((a, p) => a + Math.max(work[p.y * W + p.x], S[p.y * W + p.x]), 0) / line.cells.length;
+    lines[key] = line;
+  });
+  const blocked = new Uint8Array(W * H);
+  const mark = (l, r) => l.cells.forEach((p) => {
+    for (let oy = -r; oy <= r; oy++) {
+      for (let ox = -r; ox <= r; ox++) {
+        const x = p.x + ox;
+        const y = p.y + oy;
+        if (x >= 0 && y >= 0 && x < W && y < H) blocked[y * W + x] = 1;
+      }
+    }
+  });
+  Object.values(lines).forEach((l) => mark(l, 1));
+  Object.values(lines).forEach((l) => {
+    const own = new Set(l.cells.map((p) => p.y * W + p.x));
+    const others = blocked.map((b, i) => (b && !own.has(i) ? 1 : 0));
+    l.cells.forEach((p) => {
+      for (let oy = -1; oy <= 1; oy++) for (let ox = -1; ox <= 1; ox++) {
+        const x = p.x + ox;
+        const y = p.y + oy;
+        if (x >= 0 && y >= 0 && x < W && y < H) others[y * W + x] = 0;
+      }
+    });
+    growBoth(l, work, mask, others, W, H);
+    mark(l, 1);
+  });
+  Object.values(lines).forEach((l) => suppress(work, W, H, l.cells, 2));
+  return lines;
+}
+
+export function extractLines(maps) {
+  const { R, net, mask, W, H } = maps;
+  const work = R.slice();
+  const lines = net ? netMajors(work, net, mask, W, H) : ridgeMajors(work, W, H);
+  if (net && Object.keys(lines).length < 3) {
+    const taken = new Uint8Array(W * H);
+    Object.values(lines).forEach((l) => l.cells.forEach((p) => (taken[p.y * W + p.x] = 1)));
+    const near = blur(Float32Array.from(taken), W, H, 2.5);
+    const backup = ridgeMajors(work.slice(), W, H);
+    ["life", "heart", "head"].forEach((key) => {
+      const l = backup[key];
+      if (lines[key] || !l) return;
+      const shared = l.cells.filter((p) => near[p.y * W + p.x] > 0.05).length / l.cells.length;
+      if (shared > 0.25) return;
+      lines[key] = l;
+      suppress(work, W, H, l.cells, 2);
+      l.cells.forEach((p) => (taken[p.y * W + p.x] = 1));
+    });
+  }
+
+  const fate = tracePath(work, W, H, {
+    axis: "v",
+    reach: 1,
+    from: vOf(0.1),
+    to: vOf(1.02),
+    band: () => [uOf(0.3), uOf(0.68)]
+  });
+  if (fate && fate.coverage > 0.22 && fate.strength > 0.45) {
+    lines.fate = fate;
+    suppress(work, W, H, fate.cells, 2);
+  }
+
+  const sun = tracePath(work, W, H, {
+    axis: "v",
+    reach: 1,
+    from: vOf(0.08),
+    to: vOf(0.8),
+    band: () => [uOf(0.62), uOf(0.86)]
+  });
+  if (sun && sun.coverage > 0.25 && sun.strength > 0.56) {
+    lines.sun = sun;
+    suppress(work, W, H, sun.cells, 2);
+  }
+
+  Object.values(lines).forEach((l) => suppress(work, W, H, l.cells, 2));
+  const minor = minorLines(work, W, H).map((l) => ({ points: toUV(l.cells, W, H, 1), strength: l.strength }));
+
+  const major = {};
+  Object.entries(lines).forEach(([k, l]) => {
+    major[k] = { points: toUV(l.cells, W, H, 1), strength: l.strength, coverage: l.coverage, toEdge: runsOff(l.cells, mask, W, H) };
+  });
+  return { lines: major, minor };
+}
+
+export function blendMaps(current, prior, weight) {
+  if (!prior || prior.W !== current.W || prior.H !== current.H) return current;
+  const N = current.W * current.H;
+  const mix = (a, b, i) => (prior.mask[i] && current.mask[i] ? (a * weight + b) / (weight + 1) : b);
+  const R = current.R.map((v, i) => mix(prior.R[i], v, i));
+  let net = current.net;
+  if (net && prior.net) net = net.map((v, j) => mix(prior.net[j], v, j % N));
+  else if (!net && prior.net) net = prior.net.map((v, j) => (current.mask[j % N] ? v : 0));
+  return { ...current, R, net };
+}
+
 export class PalmScanner {
   constructor() {
     this.canvas = document.createElement("canvas");
     this.ctx = this.canvas.getContext("2d", { willReadFrequently: true });
+    this.W = GRID_W;
+    this.H = GRID_H;
     this.reset();
   }
 
   reset() {
-    this.sum = null;
+    this.sum = new Float32Array(this.W * this.H);
+    this.mask = new Uint8Array(this.W * this.H);
+    this.net = new Float32Array(3 * this.W * this.H);
     this.count = 0;
+    this.netCount = 0;
     this.brightness = 0;
   }
 
@@ -469,7 +679,6 @@ export class PalmScanner {
     const vw = video.videoWidth || video.naturalWidth;
     const vh = video.videoHeight || video.naturalHeight;
     const lm = landmarks.map((p) => ({ x: p.x * vw, y: p.y * vh }));
-    if (!this.sum) this.setup(lm);
     const P = palmFrame(lm);
     const corners = [P(U0, V0), P(U1, V0), P(U0, V1), P(U1, V1)];
     const x0 = Math.max(0, Math.floor(Math.min(...corners.map((c) => c.x))) - 2);
@@ -507,13 +716,41 @@ export class PalmScanner {
     this.brightness = litCount ? lit / litCount : 0;
   }
 
-  setup(lm) {
-    const w = dist(lm[5], lm[17]);
-    const len = dist(lm[0], lm[9]);
-    this.W = Math.max(120, Math.min(180, Math.round((w * (U1 - U0)) / 1.6)));
-    this.H = Math.max(110, Math.min(320, Math.round((this.W * len * (V1 - V0)) / (w * (U1 - U0)))));
-    this.sum = new Float32Array(this.W * this.H);
-    this.mask = new Uint8Array(this.W * this.H);
+  addNetFrame(out) {
+    const { W, H } = this;
+    const N = W * H;
+    const P = palmFrame(out.lm);
+    const S = out.size;
+    for (let y = 0; y < H; y++) {
+      const v = V0 + ((V1 - V0) * y) / (H - 1);
+      for (let x = 0; x < W; x++) {
+        const i = y * W + x;
+        if (!this.mask[i]) continue;
+        const u = U0 + ((U1 - U0) * x) / (W - 1);
+        const q = out.map(P(u, v));
+        if (q.x < 0 || q.y < 0 || q.x >= S - 1 || q.y >= S - 1) continue;
+        const qx = q.x | 0;
+        const qy = q.y | 0;
+        const fx = q.x - qx;
+        const fy = q.y - qy;
+        const j = qy * S + qx;
+        for (let k = 0; k < 3; k++) {
+          const b = out.probs.subarray(k * S * S, (k + 1) * S * S);
+          const top = b[j] * (1 - fx) + b[j + 1] * fx;
+          const bot = b[j + S] * (1 - fx) + b[j + S + 1] * fx;
+          this.net[k * N + i] += top * (1 - fy) + bot * fy;
+        }
+      }
+    }
+    this.netCount++;
+  }
+
+  maps() {
+    const { W, H } = this;
+    const gray = this.sum.map((s) => s / this.count);
+    const R = ridgeMap(gray, this.mask, W, H);
+    const net = this.netCount ? this.net.map((v) => v / this.netCount) : null;
+    return { R, net, mask: this.mask.slice(), W, H };
   }
 
   creasePoints(limit = 900) {
@@ -530,75 +767,12 @@ export class PalmScanner {
     return pts.sort((a, b) => b.s - a.s).slice(0, limit);
   }
 
-  analyze() {
+  analyze(prior, weight = 1) {
     if (!this.count) return null;
-    const { W, H } = this;
-    const gray = this.sum.map((s) => s / this.count);
-    const R = ridgeMap(gray, this.mask, W, H);
-    const work = R.slice();
-    const uOf = (t) => (t - U0) / (U1 - U0);
-    const vOf = (t) => (t - V0) / (V1 - V0);
-    const lines = {};
-
-    const life = tracePath(work, W, H, {
-      axis: "v",
-      from: vOf(0.06),
-      to: vOf(1.02),
-      band: (t) => [uOf(-0.15 + 0.25 * t), uOf(0.22 + 0.38 * t)]
-    });
-    if (life && life.coverage > 0.2 && life.strength > 0.5) {
-      lines.life = life;
-      suppress(work, W, H, life.cells, 2);
-    }
-
-    const pair = traceHeartHead(work, W, H, vOf, uOf);
-    if (pair.heart) lines.heart = pair.heart;
-    if (pair.head) lines.head = pair.head;
-    work.set(pair.work);
-
-    const fate = tracePath(work, W, H, {
-      axis: "v",
-      reach: 1,
-      from: vOf(0.1),
-      to: vOf(1.02),
-      band: () => [uOf(0.3), uOf(0.68)]
-    });
-    if (fate && fate.coverage > 0.22 && fate.strength > 0.45) {
-      lines.fate = fate;
-      suppress(work, W, H, fate.cells, 2);
-    }
-
-    const sun = tracePath(work, W, H, {
-      axis: "v",
-      reach: 1,
-      from: vOf(0.08),
-      to: vOf(0.8),
-      band: () => [uOf(0.62), uOf(0.86)]
-    });
-    if (sun && sun.coverage > 0.25 && sun.strength > 0.56) {
-      lines.sun = sun;
-      suppress(work, W, H, sun.cells, 2);
-    }
-
-    Object.values(lines).forEach((l) => suppress(work, W, H, l.cells, 3));
-    const minor = minorLines(work, W, H).map((l) => ({ points: toUV(l.cells, W, H), strength: l.strength }));
-
-    const major = {};
-    const runsOff = (cells) => {
-      const last = cells.reduce((a, p) => (p.y > a.y ? p : a));
-      const below = Math.min(H - 1, last.y + 8);
-      return !this.mask[below * W + last.x];
-    };
-    Object.entries(lines).forEach(([k, l]) => {
-      major[k] = { points: toUV(l.cells, W, H), strength: l.strength, coverage: l.coverage, toEdge: runsOff(l.cells) };
-    });
-
-    return {
-      lines: major,
-      minor,
-      brightness: this.brightness,
-      frames: this.count
-    };
+    const current = this.maps();
+    const maps = blendMaps(current, prior, weight);
+    const res = extractLines(maps);
+    return { ...res, maps, brightness: this.brightness, frames: this.count, netFrames: this.netCount };
   }
 }
 
